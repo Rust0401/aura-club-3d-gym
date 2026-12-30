@@ -91,8 +91,8 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
   scene.background = new THREE.Color('#11182c');
   scene.fog = new THREE.FogExp2('#11182c', 0.0095);
 
-  const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.12, 190);
-  camera.position.set(27.5, 19.6, 29.8);
+  const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.12, 260);
+  camera.position.set(34.5, 22.8, 36.8);
 
   // Post-processing with selective UnrealBloomPass (threshold > 1.0 only blooms emissive LEDs/screens)
   const composer = new EffectComposer(renderer);
@@ -112,23 +112,27 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
   const hemi = new THREE.HemisphereLight('#a8c4ff', '#28221d', 0.55);
   scene.add(hemi);
 
-  const keyLight = new THREE.DirectionalLight('#c4d8ff', 1.45);
-  keyLight.position.set(18, 26, 20);
+  const keyLight = new THREE.DirectionalLight('#c4d8ff', 1.55);
+  keyLight.position.set(24, 34, 24);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.mapSize.set(4096, 4096);
   keyLight.shadow.camera.near = 2;
-  keyLight.shadow.camera.far = 85;
-  keyLight.shadow.camera.left = -26;
-  keyLight.shadow.camera.right = 26;
-  keyLight.shadow.camera.top = 24;
+  keyLight.shadow.camera.far = 115;
+  keyLight.shadow.camera.left = -28;
+  keyLight.shadow.camera.right = 28;
+  keyLight.shadow.camera.top = 34;
   keyLight.shadow.camera.bottom = -24;
-  keyLight.shadow.bias = -0.0005;
-  keyLight.shadow.normalBias = 0.025;
+  keyLight.shadow.bias = -0.00035;
+  keyLight.shadow.normalBias = 0.022;
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight('#ffe0b2', 0.5);
-  rimLight.position.set(-14, 12, -12);
+  const rimLight = new THREE.DirectionalLight('#ffe0b2', 0.65);
+  rimLight.position.set(-20, 18, -16);
   scene.add(rimLight);
+
+  const skyBounceLight = new THREE.DirectionalLight('#6d92cc', 0.42);
+  skyBounceLight.position.set(-14, 14, 22);
+  scene.add(skyBounceLight);
 
   // Six architectural interior warm light pools (balanced coverage across all 6 zones)
   const interiorLightDefs: [number, number, number, number, number][] = [
@@ -178,11 +182,13 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
       hemi.intensity = 0.68;
 
       keyLight.color.set('#c4daff');
-      keyLight.intensity = 1.42;
-      keyLight.position.set(18, 26, 20);
+      keyLight.intensity = 1.48;
+      keyLight.position.set(24, 34, 24);
 
       rimLight.color.set('#ffcf99');
-      rimLight.intensity = 0.65;
+      rimLight.intensity = 0.72;
+      skyBounceLight.color.set('#5e86c8');
+      skyBounceLight.intensity = 0.45;
 
       interiorLights.forEach((l, i) => {
         l.color.set('#ffd9a8');
@@ -203,11 +209,13 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
       hemi.intensity = 0.78;
 
       keyLight.color.set('#ff9b54');
-      keyLight.intensity = 2.6;
-      keyLight.position.set(26, 13.5, 22);
+      keyLight.intensity = 2.65;
+      keyLight.position.set(30, 16.5, 24);
 
       rimLight.color.set('#7aa2ff');
-      rimLight.intensity = 0.68;
+      rimLight.intensity = 0.78;
+      skyBounceLight.color.set('#d9846a');
+      skyBounceLight.intensity = 0.42;
 
       interiorLights.forEach((l, i) => {
         l.color.set('#ffe0b8');
@@ -229,11 +237,13 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
       hemi.intensity = 1.22;
 
       keyLight.color.set('#fff5e6');
-      keyLight.intensity = 2.35;
-      keyLight.position.set(20, 28, 18);
+      keyLight.intensity = 2.45;
+      keyLight.position.set(24, 36, 22);
 
       rimLight.color.set('#c7deff');
-      rimLight.intensity = 0.7;
+      rimLight.intensity = 0.75;
+      skyBounceLight.color.set('#a8c8f0');
+      skyBounceLight.intensity = 0.5;
 
       interiorLights.forEach((l, i) => {
         l.color.set('#fff1db');

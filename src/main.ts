@@ -22,7 +22,6 @@ import { buildStrengthMachines } from './equipment/machines/buildMachines';
 import { buildFunctionalZone } from './equipment/functional/buildFunctional';
 import { WORLD_BOUNDS, type ExteriorWorldHandle } from './scene/worlds/worldTypes';
 import { buildMetropolisWorld } from './scene/worlds/buildMetropolis';
-import { buildTownWorld } from './scene/worlds/buildTown';
 import { buildNatureWorld } from './scene/worlds/buildNature';
 
 function bootstrap(): void {
@@ -64,11 +63,11 @@ function bootstrap(): void {
   // Bake high-resolution floor contact AO beneath all registered interior footprints
   engine.bakeFloorAO(aoFootprints);
 
-  // Build all 3 switchable exterior diorama worlds (only active world renders & updates!)
+  // Build active high-precision exterior diorama worlds
+  // (src/scene/worlds/buildTown.ts is preserved in repository as reusable asset library)
   const worldMap = new Map<WorldId, ExteriorWorldHandle>();
   const worldList = [
     buildMetropolisWorld({ materials }),
-    buildTownWorld({ materials }),
     buildNatureWorld({ materials })
   ];
   for (const w of worldList) {
@@ -103,10 +102,9 @@ function bootstrap(): void {
         activeWorld.colliders,
         activeWorld.dioramaCamera.position,
         activeWorld.dioramaCamera.target,
-        66
+        105
       );
     } else {
-      // Original v1.0 standalone plinth mode
       controller.setWorldNavigation(
         WORLD_BOUNDS.walkBoundsPlinth,
         [],
@@ -130,12 +128,19 @@ function bootstrap(): void {
     onMoodChange: (mood) => applyMood(mood),
     onWorldChange: (world) => applyWorld(world, true),
     onMusicStyleChange: (style: MusicStyle) => audio.setMusicStyle(style),
+    onNextTrack: () => audio.nextTrack(),
+    onLoadLocalMusic: (file: File) => audio.loadLocalMusicFile(file),
     onMusicVolumeChange: (v: number) => audio.setMusicVolume(v),
     onRoofCycle: () => controller.cycleRoofMode(),
     onToggleMute: () => audio.toggleMute(),
     onSelectPreset: (id) => controller.goToPreset(id),
     onCloseInspector: () => controller.clearSelection(),
     onEnterRoam: () => controller.enterRoamMode()
+  });
+
+  audio.onMusicChange(() => {
+    hud.setActiveMusicStyle(audio.getMusicStyle());
+    hud.setNowPlaying(audio.getNowPlayingLabel());
   });
 
   controller.setItems(interactiveItems);
@@ -187,7 +192,8 @@ function bootstrap(): void {
       textures: engine.renderer.info.memory.textures,
       interactiveCount: interactiveItems.length,
       world: activeWorldId,
-      music: audio.getMusicStyle()
+      music: audio.getMusicStyle(),
+      nowPlaying: audio.getNowPlayingLabel()
     })
   };
 
@@ -215,6 +221,7 @@ function bootstrap(): void {
     if (curMusic !== lastMusicStyle) {
       lastMusicStyle = curMusic;
       hud.setActiveMusicStyle(curMusic);
+      hud.setNowPlaying(audio.getNowPlayingLabel());
     }
 
     engine.render();

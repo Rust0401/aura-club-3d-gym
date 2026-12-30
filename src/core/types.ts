@@ -5,36 +5,36 @@ import type { GymAudio } from './audio';
 export type LightingMood = 'midnight' | 'dusk' | 'morning';
 export type RoofMode = 'auto' | 'closed' | 'open';
 export type CameraMode = 'diorama' | 'roam' | 'focus';
-export type MusicStyle = 'off' | 'zen' | 'funk' | 'house' | 'phonk' | 'lofi';
-export type WorldId = 'metropolis' | 'town' | 'nature' | 'plinth';
+export type MusicStyle = 'off' | 'zen' | 'funk' | 'house' | 'phonk' | 'lofi' | 'local';
+export type WorldId = 'metropolis' | 'nature' | 'plinth' | 'town';
 
 export interface MusicStyleMeta {
-  id: MusicStyle;
+  id: Exclude<MusicStyle, 'local'>;
   label: string;
   shortLabel: string;
-  bpm: number;
   desc: string;
 }
 
 export const MUSIC_STYLES: MusicStyleMeta[] = [
-  { id: 'off', label: '关闭音乐', shortLabel: '关', bpm: 0, desc: '静音背景音乐（保留器械拟真音效）' },
-  { id: 'zen', label: '舒缓宁静', shortLabel: '舒缓', bpm: 68, desc: 'Zen Ambient · 温暖模拟铺底与晶莹电钢' },
-  { id: 'funk', label: '硬核放克', shortLabel: '放克', bpm: 114, desc: 'Hardcore Funk · Slap贝斯与哇音律动鼓组' },
-  { id: 'house', label: '潮酷浩室', shortLabel: '浩室', bpm: 122, desc: 'Deep House · 精品健身俱乐部四四拍律动' },
-  { id: 'phonk', label: '赛博燃脂', shortLabel: '燃脂', bpm: 132, desc: 'HIIT Phonk · 808低音与硬核牛铃冲刺节奏' },
-  { id: 'lofi', label: '午夜爵士', shortLabel: '爵士', bpm: 82, desc: 'Midnight Lo-Fi · 慵懒七和弦电钢与刷鼓' }
+  { id: 'off', label: '关闭音乐', shortLabel: '关', desc: '关闭背景音乐（保留器械拟真音效）' },
+  { id: 'zen', label: '舒缓宁静', shortLabel: '舒缓', desc: 'CC0 真实配乐 · 舒缓钢琴与湖畔冥想' },
+  { id: 'funk', label: '硬核放克', shortLabel: '放克', desc: 'CC0 真实配乐 · 硬核 Funk 铜管贝斯律动' },
+  { id: 'house', label: '潮流电音', shortLabel: '电音', desc: 'CC0 真实配乐 · 都市夜店电子律动' },
+  { id: 'phonk', label: '高能燃脂', shortLabel: '燃脂', desc: 'CC0 真实配乐 · 高燃 HIIT / DnB 冲刺' },
+  { id: 'lofi', label: '午夜爵士', shortLabel: '爵士', desc: 'CC0 真实配乐 · 午夜贝斯与酒廊爵士' }
 ];
 
 export interface WorldMeta {
-  id: WorldId;
+  id: Exclude<WorldId, 'town'>;
   label: string;
   subtitle: string;
 }
 
+// Note: buildTown.ts is preserved in src/scene/worlds/ as reusable asset library;
+// active world switcher focuses strictly on the luxury-cohesive worlds.
 export const WORLD_LIST: WorldMeta[] = [
-  { id: 'metropolis', label: '繁华都市', subtitle: '雨夜霓虹街角 · 都市天际线' },
-  { id: 'town', label: '惬意小镇', subtitle: '暖光石板街区 · 烘焙咖啡角' },
-  { id: 'nature', label: '秘境自然', subtitle: '高山松林湖畔 · 篝火疗愈营' },
+  { id: 'metropolis', label: '繁华都市', subtitle: '真尺度摩天楼群 · 湿滑街角镜像倒影' },
+  { id: 'nature', label: '秘境森林', subtitle: '拟真林冠瀑布湖泊 · 风场草海篝火营' },
   { id: 'plinth', label: '纯净底座', subtitle: '极简建筑沙盘 · v1.0 原版' }
 ];
 

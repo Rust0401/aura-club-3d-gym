@@ -50,11 +50,11 @@ body.cinema-mode #hud-root * {
 
 /* Luxury glassmorphic tokens */
 .aura-glass {
-  background: rgba(12, 15, 24, 0.68);
+  background: rgba(11, 14, 22, 0.78);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border: 1px solid rgba(255, 245, 228, 0.12);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 245, 228, 0.14);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .aura-left-stack {
@@ -143,9 +143,26 @@ body.cinema-mode #hud-root * {
 }
 
 .aura-vol-wrap input[type="range"] {
-  width: 58px;
+  width: 52px;
   accent-color: #e8c28a;
   cursor: pointer;
+}
+
+.aura-now-playing {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: rgba(238, 210, 165, 0.92);
+  letter-spacing: 0.04em;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.aura-now-playing.visible {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 /* Subtle 3-bar equalizer animation */
@@ -203,7 +220,7 @@ body.cinema-mode #hud-root * {
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(242, 244, 248, 0.82);
+  color: rgba(246, 248, 254, 0.9);
   font-size: 12px;
   font-weight: 500;
   padding: 6px 12px;

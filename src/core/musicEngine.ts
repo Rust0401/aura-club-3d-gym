@@ -1,6 +1,6 @@
 import type { MusicStyle } from './types';
 
-type PlayableStyle = Exclude<MusicStyle, 'off'>;
+type PlayableStyle = Exclude<MusicStyle, 'off' | 'local'>;
 
 interface StyleConfig {
   bpm: number;
@@ -432,7 +432,7 @@ export class MusicEngine {
     const prevStyle = this.style;
     this.style = style;
 
-    if (style === 'off') {
+    if (style === 'off' || style === 'local') {
       this.stopScheduler();
       this.stopVinylTexture(0.09);
       this.retireSessionBus(0.09);
@@ -479,7 +479,7 @@ export class MusicEngine {
 
   public setVolume(v: number): void {
     this.volume = clamp(Number.isFinite(v) ? v : 0.72, 0, 1);
-    if (this.ctx && this.masterGain && !this.muted && this.style !== 'off') {
+    if (this.ctx && this.masterGain && !this.muted && this.style !== 'off' && this.style !== 'local') {
       this.applyMasterGain(0.045);
     }
   }
@@ -504,7 +504,7 @@ export class MusicEngine {
     }
 
     // Unmuted while a playable style & context already exist -> resume cleanly
-    if (this.style !== 'off' && this.ctx) {
+    if (this.style !== 'off' && this.style !== 'local' && this.ctx) {
       if (!this.masterGain) {
         this.initAudioGraph(this.ctx);
       }
@@ -907,7 +907,7 @@ export class MusicEngine {
   // -------------------------------------------------------------------------
 
   private scheduleLoop(): void {
-    if (!this.ctx || this.muted || this.style === 'off' || !this.sessionBus) return;
+    if (!this.ctx || this.muted || this.style === 'off' || this.style === 'local' || !this.sessionBus) return;
     if (this.ctx.state === 'suspended') {
       return;
     }

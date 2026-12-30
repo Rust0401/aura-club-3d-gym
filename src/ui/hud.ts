@@ -14,6 +14,8 @@ export interface HudActions {
   onMoodChange: (mood: LightingMood) => void;
   onWorldChange: (world: WorldId) => void;
   onMusicStyleChange: (style: MusicStyle) => void;
+  onNextTrack: () => void;
+  onLoadLocalMusic: (file: File) => void;
   onMusicVolumeChange: (volume: number) => void;
   onRoofCycle: () => void;
   onToggleMute: () => boolean;
@@ -32,6 +34,7 @@ export class GymHud {
   private worldBtns = new Map<WorldId, HTMLButtonElement>();
   private musicBtns = new Map<MusicStyle, HTMLButtonElement>();
   private eqBarsEl!: HTMLSpanElement;
+  private nowPlayingEl!: HTMLDivElement;
   private worldSubtitleEl!: HTMLDivElement;
   private roofBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
@@ -64,7 +67,7 @@ export class GymHud {
       <span class="aura-brand-dot"></span>
       <div>
         <div class="aura-brand-title">AURA CLUB</div>
-        <div class="aura-brand-sub" id="aura-world-sub">雨夜霓虹街角 · 都市天际线</div>
+        <div class="aura-brand-sub" id="aura-world-sub">真尺度摩天楼群 · 湿滑街角镜像倒影</div>
       </div>
     `;
     this.worldSubtitleEl = brand.querySelector('#aura-world-sub') as HTMLDivElement;
@@ -92,7 +95,7 @@ export class GymHud {
     leftStack.appendChild(worldPill);
     this.root.appendChild(leftStack);
 
-    // 2. Top-right stack: Row 1 (Lighting Moods + Utility) & Row 2 (Multi-Genre Music Bar)
+    // 2. Top-right stack: Row 1 (Lighting Moods + Utility) & Row 2 (Real CC0 Music Deck + Local MP3)
     const rightStack = document.createElement('div');
     rightStack.className = 'aura-right-stack';
 
@@ -147,7 +150,7 @@ export class GymHud {
     topRow.appendChild(utilPill);
     rightStack.appendChild(topRow);
 
-    // Row 2: Multi-Style Music Synthesizer Deck
+    // Row 2: Real Free CC0 Music Player Bar
     const musicRow = document.createElement('div');
     musicRow.className = 'aura-glass aura-pill-group aura-music-bar';
 
@@ -174,6 +177,35 @@ export class GymHud {
       musicRow.appendChild(btn);
     }
 
+    const nextBtn = document.createElement('button');
+    nextBtn.className = 'aura-btn aura-music-btn';
+    nextBtn.textContent = '切歌';
+    nextBtn.title = '切换当前风格的下一首 CC0 真实曲目';
+    nextBtn.addEventListener('click', () => this.actions.onNextTrack());
+    musicRow.appendChild(nextBtn);
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'audio/*';
+    fileInput.style.display = 'none';
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      if (file) {
+        this.actions.onLoadLocalMusic(file);
+        this.setActiveMusicStyle('local');
+        fileInput.value = '';
+      }
+    });
+    this.root.appendChild(fileInput);
+
+    const localBtn = document.createElement('button');
+    localBtn.className = 'aura-btn aura-music-btn';
+    localBtn.textContent = '本地';
+    localBtn.title = '导入本地 MP3/WAV/FLAC 音乐播放';
+    localBtn.addEventListener('click', () => fileInput.click());
+    this.musicBtns.set('local', localBtn);
+    musicRow.appendChild(localBtn);
+
     const volWrap = document.createElement('div');
     volWrap.className = 'aura-vol-wrap';
     const volSlider = document.createElement('input');
@@ -189,6 +221,11 @@ export class GymHud {
     musicRow.appendChild(volWrap);
 
     rightStack.appendChild(musicRow);
+
+    this.nowPlayingEl = document.createElement('div');
+    this.nowPlayingEl.className = 'aura-glass aura-now-playing';
+    rightStack.appendChild(this.nowPlayingEl);
+
     this.root.appendChild(rightStack);
 
     // 3. Bottom-left navigation hints
@@ -240,6 +277,16 @@ export class GymHud {
   public setActiveMusicStyle(style: MusicStyle): void {
     this.musicBtns.forEach((btn, id) => btn.classList.toggle('active', id === style));
     this.eqBarsEl.classList.toggle('playing', style !== 'off');
+  }
+
+  public setNowPlaying(label: string): void {
+    if (!label) {
+      this.nowPlayingEl.classList.remove('visible');
+      this.nowPlayingEl.textContent = '';
+    } else {
+      this.nowPlayingEl.textContent = `♪ ${label}`;
+      this.nowPlayingEl.classList.add('visible');
+    }
   }
 
   public setRoofMode(mode: RoofMode): void {

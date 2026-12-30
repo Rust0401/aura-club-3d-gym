@@ -1,14 +1,14 @@
-import { MusicEngine } from './musicEngine';
+import { RealMusicPlayer } from './realMusicPlayer';
 import type { MusicStyle } from './types';
 
 /**
- * Procedural Web Audio API foley + multi-genre real-time music synthesizer bridge.
- * Zero external audio assets required — works 100% offline.
+ * Procedural Web Audio API foley + Real CC0 MP3 streaming music player with FFT beat analyzer
+ * (plus local MP3 upload & seamless offline synth fallback).
  */
 export class GymAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
-  private music = new MusicEngine();
+  private music = new RealMusicPlayer();
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -25,6 +25,10 @@ export class GymAudio {
     return this.ctx;
   }
 
+  public onMusicChange(fn: () => void): () => void {
+    return this.music.onChange(fn);
+  }
+
   public isMuted(): boolean {
     return this.muted;
   }
@@ -35,6 +39,10 @@ export class GymAudio {
 
   public getMusicStyle(): MusicStyle {
     return this.music.getStyle();
+  }
+
+  public getNowPlayingLabel(): string {
+    return this.music.getNowPlayingLabel();
   }
 
   public getMusicVolume(): number {
@@ -52,12 +60,18 @@ export class GymAudio {
       return;
     }
     const ctx = this.ensureContext();
-    if (!ctx) {
-      // Remember requested style even if muted so unmuting resumes it
-      this.music.setStyle(style, null);
-      return;
-    }
     this.music.setStyle(style, ctx);
+    this.music.setMuted(this.muted);
+  }
+
+  public nextTrack(): void {
+    const ctx = this.ensureContext();
+    this.music.nextTrack(ctx);
+  }
+
+  public loadLocalMusicFile(file: File): void {
+    const ctx = this.ensureContext();
+    this.music.loadLocalFile(file, ctx);
     this.music.setMuted(this.muted);
   }
 
@@ -68,7 +82,8 @@ export class GymAudio {
   public cycleMusicStyle(): MusicStyle {
     const order: MusicStyle[] = ['zen', 'funk', 'house', 'phonk', 'lofi', 'off'];
     const cur = this.music.getStyle();
-    const next = order[(order.indexOf(cur) + 1) % order.length];
+    const idx = order.indexOf(cur);
+    const next = order[(idx + 1) % order.length];
     this.setMusicStyle(next);
     return next;
   }
@@ -79,7 +94,6 @@ export class GymAudio {
     if (!mute && this.music.getStyle() !== 'off') {
       const ctx = this.ensureContext();
       if (ctx) {
-        this.music.setStyle(this.music.getStyle(), ctx);
         this.music.setMuted(false);
       }
     }
@@ -90,7 +104,6 @@ export class GymAudio {
     return this.muted;
   }
 
-  /** Backward-compatible toggle used by studio speakers or legacy callers */
   public toggleAmbient(): boolean {
     if (this.music.getStyle() === 'off') {
       this.setMusicStyle('funk');
