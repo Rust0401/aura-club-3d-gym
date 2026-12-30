@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { attachReflectorGuard, LAYER_NO_REFLECT } from '../../core/reflectorGuard';
+import { mergeStaticMeshes } from '../../core/meshBatcher';
 import type { ColliderBox, LightingMood } from '../../core/types';
 import {
   createBeveledBox,
@@ -1942,7 +1944,7 @@ function buildSculptedTerrainAndCliffs(tex: NatureTextures): THREE.Group {
   });
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
-  terrainMesh.castShadow = true;
+  terrainMesh.castShadow = false;
   group.add(terrainMesh);
 
   // Stratified alpine slate vertical cliff cutaway skirts around all 4 outer edges + inner gym cutout
@@ -2020,7 +2022,7 @@ function buildSculptedTerrainAndCliffs(tex: NatureTextures): THREE.Group {
     metalness: 0.08
   });
   const cliffMesh = new THREE.Mesh(cliffGeo, cliffMat);
-  cliffMesh.castShadow = true;
+  cliffMesh.castShadow = false;
   cliffMesh.receiveShadow = true;
   group.add(cliffMesh);
 
@@ -2440,11 +2442,11 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   const reflectorGeo = new THREE.ShapeGeometry(lakeShape, 1);
   const waterReflector = new Reflector(reflectorGeo, {
     clipBias: 0.003,
-    textureWidth: 1024,
-    textureHeight: 1024,
+    textureWidth: 512,
+    textureHeight: 512,
     color: 0x386675,
     shader: ALPINE_LAKE_REFLECTOR_SHADER,
-    multisample: 4
+    multisample: 0
   });
   waterReflector.rotation.x = -Math.PI / 2;
   waterReflector.position.set(0, REFLECTOR_Y, 0);
@@ -2452,6 +2454,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   reflectorMat.transparent = true;
   reflectorMat.depthWrite = false;
   waterReflector.renderOrder = 2;
+  attachReflectorGuard(waterReflector, { parity: 0 });
   waterGroup.add(waterReflector);
 
   // B) Layered Optical Water Sheen Surface at y = -0.255 (ZERO clearcoat glare orb!)
@@ -2646,7 +2649,8 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
 
   const riverStonesInst = new THREE.InstancedMesh(riverStoneGeo, riverStoneMat, riverStoneList.length);
   riverStonesInst.receiveShadow = true;
-  riverStonesInst.castShadow = true;
+  riverStonesInst.castShadow = false;
+  riverStonesInst.layers.set(LAYER_NO_REFLECT);
   riverStoneList.forEach((st, idx) => {
     dummy.position.set(st.x, st.y, st.z);
     dummy.rotation.set((randStones() - 0.5) * 0.18, st.ry, (randStones() - 0.5) * 0.18);
@@ -2903,6 +2907,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     });
     const mesh = new THREE.Mesh(mistCrossGeo, mat);
     mesh.renderOrder = 6;
+    mesh.layers.set(LAYER_NO_REFLECT);
     waterfallGroup.add(mesh);
 
     const isMidTier = i < 8;
@@ -2958,6 +2963,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     FLOATING_LEAF_COUNT
   );
   floatingLeavesInst.renderOrder = 4;
+  floatingLeavesInst.layers.set(LAYER_NO_REFLECT);
 
   interface DriftingLeafState {
     u: number;
@@ -3470,6 +3476,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   const pathPebbleGeo = new THREE.DodecahedronGeometry(0.055, 0);
   const pathPebbleMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 });
   const pathPebblesInst = new THREE.InstancedMesh(pathPebbleGeo, pathPebbleMat, 120);
+  pathPebblesInst.layers.set(LAYER_NO_REFLECT);
   const pCol = new THREE.Color();
   for (let i = 0; i < 120; i++) {
     const isBranch = i >= 92;
@@ -3753,6 +3760,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   });
   const sparksInst = new THREE.InstancedMesh(sparkGeo, sparkMat, SPARK_COUNT);
   sparksInst.renderOrder = 7;
+  sparksInst.layers.set(LAYER_NO_REFLECT);
   const rSpark = seededRandom(8707);
   const sparks: SparkState[] = [];
   const initSparkColor = new THREE.Color(2.4, 1.2, 0.25);
@@ -3797,6 +3805,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     });
     const sMesh = new THREE.Mesh(mistCrossGeo, sMat);
     sMesh.renderOrder = 6;
+    sMesh.layers.set(LAYER_NO_REFLECT);
     campfireGroup.add(sMesh);
     smokeWisps.push({
       mesh: sMesh,
@@ -4070,7 +4079,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     pineBoughMat,
     pineBoughInstances.length
   );
-  pineBoughsInst.castShadow = true;
+  pineBoughsInst.castShadow = false;
   pineBoughsInst.receiveShadow = true;
   pineBoughInstances.forEach((inst, i) => {
     pineBoughsInst.setMatrixAt(i, inst.matrix);
@@ -4268,7 +4277,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     birchLeafMat,
     birchClusters.length
   );
-  birchLeavesInst.castShadow = true;
+  birchLeavesInst.castShadow = false;
   birchLeavesInst.receiveShadow = true;
   birchClusters.forEach((inst, i) => {
     birchLeavesInst.setMatrixAt(i, inst.matrix);
@@ -4284,7 +4293,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     mapleLeafMat,
     mapleClusters.length
   );
-  mapleLeavesInst.castShadow = true;
+  mapleLeavesInst.castShadow = false;
   mapleLeavesInst.receiveShadow = true;
   mapleClusters.forEach((inst, i) => {
     mapleLeavesInst.setMatrixAt(i, inst.matrix);
@@ -4462,6 +4471,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   grassInst.count = gIdx;
   grassInst.instanceMatrix.needsUpdate = true;
   if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+  grassInst.layers.set(LAYER_NO_REFLECT);
   floraGroup.add(grassInst);
 
   // B) 266 Alpha-Cutout Pinnate Forest Fern Fronds (38 lush rosettes swaying in GPU wind!)
@@ -4483,8 +4493,9 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   const frondsPerCluster = 7;
   const totalFerns = fernCenters.length * frondsPerCluster; // 266 fronds!
   const fernsInst = new THREE.InstancedMesh(fernGeo, fernMat, totalFerns);
-  fernsInst.castShadow = true;
+  fernsInst.castShadow = false;
   fernsInst.receiveShadow = true;
+  fernsInst.layers.set(LAYER_NO_REFLECT);
   const fernCol = new THREE.Color();
   let fIdx = 0;
   for (const [fx, fz] of fernCenters) {
@@ -4555,6 +4566,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   }
   reedsInst.instanceMatrix.needsUpdate = true;
   if (reedsInst.instanceColor) reedsInst.instanceColor.needsUpdate = true;
+  reedsInst.layers.set(LAYER_NO_REFLECT);
   floraGroup.add(reedsInst);
 
   const cattailsInst = new THREE.InstancedMesh(cattailHeadGeo, cattailHeadMat, cattailPositions.length);
@@ -4566,6 +4578,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     cattailsInst.setMatrixAt(i, dummy.matrix);
   });
   cattailsInst.instanceMatrix.needsUpdate = true;
+  cattailsInst.layers.set(LAYER_NO_REFLECT);
   floraGroup.add(cattailsInst);
 
   // D) 110 Delicate Alpine Wildflower Accents (Edelweiss, Heather, Mountain Buttercup)
@@ -4604,6 +4617,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   flowersInst.count = flIdx;
   flowersInst.instanceMatrix.needsUpdate = true;
   if (flowersInst.instanceColor) flowersInst.instanceColor.needsUpdate = true;
+  flowersInst.layers.set(LAYER_NO_REFLECT);
   floraGroup.add(flowersInst);
 
   root.add(floraGroup);
@@ -4703,6 +4717,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   });
   const firefliesInst = new THREE.InstancedMesh(fireflyGeo, fireflyMat, FIREFLY_COUNT);
   firefliesInst.renderOrder = 8;
+  firefliesInst.layers.set(LAYER_NO_REFLECT);
 
   const rFly = seededRandom(9909);
   const fireflies: FireflyState[] = [];
@@ -5127,6 +5142,14 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     firefliesInst.instanceMatrix.needsUpdate = true;
     if (firefliesInst.instanceColor) firefliesInst.instanceColor.needsUpdate = true;
   };
+
+  // Batch static rock, timber, stepping-stone, trunk & architectural prop meshes by material
+  mergeStaticMeshes(root, [
+    ...rippleRings.map((r) => r.mesh),
+    ...mistPuffs.map((m) => m.mesh),
+    ...flameTongues.map((f) => f.mesh),
+    ...smokeWisps.map((s) => s.mesh)
+  ]);
 
   // Populate all instanced buffers cleanly on frame 0
   update(0.016, 0.0);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStaticMeshes } from '../core/meshBatcher';
 import type { MaterialLibrary } from './materialFactory';
 
 /**
@@ -31,11 +32,11 @@ export function createBeveledBox(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
-    bevelSegments: 3,
+    bevelSegments: 1,
     steps: 1,
     bevelSize: bevel,
     bevelThickness: bevel,
-    curveSegments: 8
+    curveSegments: 4
   });
   geo.center();
   return geo;
@@ -97,7 +98,7 @@ export function createOlympicPlate(kg: number, materials: MaterialLibrary): THRE
     new THREE.Vector2(0.055, hw * 0.65),
     new THREE.Vector2(0.026, hw * 0.65)
   ];
-  const lathe = new THREE.LatheGeometry(profile, 32);
+  const lathe = new THREE.LatheGeometry(profile, 20);
   lathe.rotateZ(Math.PI / 2);
   const body = new THREE.Mesh(lathe, rim);
   body.castShadow = true;
@@ -105,7 +106,7 @@ export function createOlympicPlate(kg: number, materials: MaterialLibrary): THRE
   g.add(body);
 
   // Crisp printed side faces
-  const discGeo = new THREE.CircleGeometry(radius * 0.84, 32);
+  const discGeo = new THREE.CircleGeometry(radius * 0.84, 20);
   const leftFace = new THREE.Mesh(discGeo, face);
   leftFace.rotation.y = -Math.PI / 2;
   leftFace.position.x = -hw * 0.75;
@@ -124,6 +125,7 @@ export function createOlympicPlate(kg: number, materials: MaterialLibrary): THRE
   collar.rotation.z = Math.PI / 2;
   g.add(collar);
 
+  mergeStaticMeshes(g);
   return g;
 }
 
@@ -192,6 +194,7 @@ export function createOlympicBarbell(materials: MaterialLibrary): THREE.Group {
     bar.add(cap);
   }
 
+  mergeStaticMeshes(bar);
   return bar;
 }
 

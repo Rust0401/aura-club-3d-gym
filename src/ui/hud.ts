@@ -38,6 +38,9 @@ export class GymHud {
   private worldSubtitleEl!: HTMLDivElement;
   private roofBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
+  private perfEl!: HTMLSpanElement;
+  private perfDotEl!: HTMLSpanElement;
+  private perfTextEl!: HTMLSpanElement;
   private zoneBtns = new Map<string, HTMLButtonElement>();
 
   private currentItem: InteractiveItem | null = null;
@@ -180,7 +183,7 @@ export class GymHud {
     const nextBtn = document.createElement('button');
     nextBtn.className = 'aura-btn aura-music-btn';
     nextBtn.textContent = '切歌';
-    nextBtn.title = '切换当前风格的下一首 CC0 真实曲目';
+    nextBtn.title = '切换当前风格的下一首实录曲目';
     nextBtn.addEventListener('click', () => this.actions.onNextTrack());
     musicRow.appendChild(nextBtn);
 
@@ -228,7 +231,7 @@ export class GymHud {
 
     this.root.appendChild(rightStack);
 
-    // 3. Bottom-left navigation hints
+    // 3. Bottom-left navigation hints + subtle live FPS telemetry
     const hints = document.createElement('div');
     hints.className = 'aura-glass aura-footer-hints';
     hints.innerHTML = `
@@ -238,7 +241,11 @@ export class GymHud {
       <span><span class="aura-kbd">WASD</span>室内外漫游</span>
       <span><span class="aura-kbd">ESC</span>全景</span>
       <span><span class="aura-kbd">H</span>隐藏界面</span>
+      <span class="aura-perf-pill" id="aura-perf-pill" title="实时渲染性能"><span class="aura-perf-dot" id="aura-perf-dot"></span><span id="aura-perf-text">-- FPS</span></span>
     `;
+    this.perfEl = hints.querySelector('#aura-perf-pill') as HTMLSpanElement;
+    this.perfDotEl = hints.querySelector('#aura-perf-dot') as HTMLSpanElement;
+    this.perfTextEl = hints.querySelector('#aura-perf-text') as HTMLSpanElement;
     this.root.appendChild(hints);
 
     // 4. Bottom-right quick zone camera jump bar
@@ -287,6 +294,17 @@ export class GymHud {
       this.nowPlayingEl.textContent = `♪ ${label}`;
       this.nowPlayingEl.classList.add('visible');
     }
+  }
+
+  public setPerfStats(fps: number, calls: number, triangles: number): void {
+    const kTris = Math.round(triangles / 1000);
+    this.perfTextEl.textContent = `${fps} FPS`;
+    this.perfEl.dataset.fps = String(fps);
+    this.perfEl.dataset.calls = String(calls);
+    this.perfEl.dataset.triangles = String(triangles);
+    this.perfEl.title = `${fps} FPS · ${calls} Draw Calls · ${kTris}K 三角面`;
+    this.perfDotEl.classList.toggle('mid', fps >= 35 && fps < 52);
+    this.perfDotEl.classList.toggle('low', fps < 35);
   }
 
   public setRoofMode(mode: RoofMode): void {

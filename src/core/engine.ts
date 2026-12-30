@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GYM_DIMS } from './floorplan';
+import { advanceReflectorFrame, LAYER_INTERIOR_EQUIP, LAYER_NO_REFLECT } from './reflectorGuard';
 import type { AOFootprint, LightingMood } from './types';
 
 export interface GymEngine {
@@ -15,6 +16,8 @@ export interface GymEngine {
   setMood: (mood: LightingMood) => void;
   getMood: () => LightingMood;
   bakeFloorAO: (footprints: AOFootprint[]) => void;
+  requestShadowUpdate: () => void;
+  getFps: () => number;
   resize: () => void;
   render: () => void;
 }
@@ -79,19 +82,24 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
     powerPreference: 'high-performance',
     alpha: false
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.info.autoReset = false;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#11182c');
   scene.fog = new THREE.FogExp2('#11182c', 0.0095);
 
   const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.12, 260);
+  camera.layers.enable(LAYER_NO_REFLECT);
+  camera.layers.enable(LAYER_INTERIOR_EQUIP);
   camera.position.set(34.5, 22.8, 36.8);
 
   // Post-processing with selective UnrealBloomPass (threshold > 1.0 only blooms emissive LEDs/screens)
@@ -115,15 +123,15 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
   const keyLight = new THREE.DirectionalLight('#c4d8ff', 1.55);
   keyLight.position.set(24, 34, 24);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(4096, 4096);
+  keyLight.shadow.mapSize.set(2048, 2048);
   keyLight.shadow.camera.near = 2;
-  keyLight.shadow.camera.far = 115;
+  keyLight.shadow.camera.far = 110;
   keyLight.shadow.camera.left = -28;
   keyLight.shadow.camera.right = 28;
   keyLight.shadow.camera.top = 34;
   keyLight.shadow.camera.bottom = -24;
-  keyLight.shadow.bias = -0.00035;
-  keyLight.shadow.normalBias = 0.022;
+  keyLight.shadow.bias = -0.00045;
+  keyLight.shadow.normalBias = 0.024;
   scene.add(keyLight);
 
   const rimLight = new THREE.DirectionalLight('#ffe0b2', 0.65);
@@ -252,6 +260,7 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
       exteriorLight.color.set('#fff0d8');
       exteriorLight.intensity = 2.5;
     }
+    renderer.shadowMap.needsUpdate = true;
   };
 
   applyMood('midnight');
@@ -365,6 +374,39 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
     bloomPass.setSize(w, h);
   };
 
+  let shadowFrameCounter = 0;
+  let fpsAccum = 0;
+  let fpsFrames = 0;
+  let currentFps = 60;
+  let lastPerfTime = performance.now();
+
+  const requestShadowUpdate = () => {
+    renderer.shadowMap.needsUpdate = true;
+  };
+
+  const render = () => {
+    const now = performance.now();
+    const dtMs = now - lastPerfTime;
+    lastPerfTime = now;
+    fpsAccum += dtMs;
+    fpsFrames++;
+    if (fpsAccum >= 500) {
+      currentFps = Math.round((fpsFrames * 1000) / fpsAccum);
+      fpsAccum = 0;
+      fpsFrames = 0;
+    }
+
+    advanceReflectorFrame();
+    shadowFrameCounter++;
+    // Stagger shadows strictly onto odd frames (3, 9, 15...) so they NEVER collide with
+    // even-frame world reflectors (0, 2, 4...) or far-throttled mirror passes (1, 7, 13...)!
+    if (shadowFrameCounter % 6 === 3) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+    renderer.info.reset();
+    composer.render();
+  };
+
   return {
     renderer,
     scene,
@@ -374,7 +416,9 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
     setMood: applyMood,
     getMood: () => currentMood,
     bakeFloorAO,
+    requestShadowUpdate,
+    getFps: () => currentFps,
     resize,
-    render: () => composer.render()
+    render
   };
 }

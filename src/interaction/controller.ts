@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GYM_DIMS, ZONE_PRESETS } from '../core/floorplan';
+import { LAYER_INTERIOR_EQUIP, LAYER_NO_REFLECT } from '../core/reflectorGuard';
 import type { CameraMode, ColliderBox, InteractiveItem, RoofMode } from '../core/types';
 
 export interface InteractionCallbacks {
@@ -75,6 +76,8 @@ export class GymController {
     this.camera = camera;
     this.domElement = domElement;
     this.callbacks = callbacks;
+    this.raycaster.layers.enable(LAYER_NO_REFLECT);
+    this.raycaster.layers.enable(LAYER_INTERIOR_EQUIP);
 
     this.controls = new OrbitControls(camera, domElement);
     this.controls.enableDamping = true;

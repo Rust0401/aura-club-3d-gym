@@ -450,6 +450,38 @@ body.cinema-mode #hud-root * {
   margin-right: 4px;
 }
 
+.aura-perf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 10px;
+  margin-left: 2px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(240, 244, 252, 0.86);
+  white-space: nowrap;
+}
+
+.aura-perf-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #52e59b;
+  box-shadow: 0 0 8px rgba(82, 229, 155, 0.72);
+}
+
+.aura-perf-dot.mid {
+  background: #f0c264;
+  box-shadow: 0 0 8px rgba(240, 194, 100, 0.7);
+}
+
+.aura-perf-dot.low {
+  background: #ff6b6b;
+  box-shadow: 0 0 8px rgba(255, 107, 107, 0.7);
+}
+
 .aura-cinema-badge {
   position: fixed;
   bottom: 16px;

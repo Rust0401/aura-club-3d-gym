@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { attachReflectorGuard, LAYER_NO_REFLECT } from '../../core/reflectorGuard';
+import { mergeStaticMeshes } from '../../core/meshBatcher';
 import type { ColliderBox, LightingMood } from '../../core/types';
 import type { MaterialLibrary } from '../../materials/materialFactory';
 import {
@@ -2138,12 +2140,7 @@ function createCafeBistroSet(
     pole.position.y = 1.21;
     g.add(pole);
 
-    const fabricMat = new THREE.MeshStandardMaterial({
-      color: '#2c2927',
-      roughness: 0.84,
-      metalness: 0.04,
-      side: THREE.DoubleSide
-    });
+    const fabricMat = SHARED_UMBRELLA_FABRIC_MAT;
     const canopy = new THREE.Mesh(
       new THREE.ConeGeometry(1.18, 0.34, 8, 1, true),
       fabricMat
@@ -2170,6 +2167,19 @@ function createCafeBistroSet(
   return g;
 }
 
+const SHARED_UMBRELLA_FABRIC_MAT = new THREE.MeshStandardMaterial({
+  color: '#2c2927',
+  roughness: 0.84,
+  metalness: 0.04,
+  side: THREE.DoubleSide
+});
+
+const SHARED_STREET_BARK_MAT = new THREE.MeshStandardMaterial({
+  color: '#3b2e25',
+  roughness: 0.92,
+  metalness: 0.02
+});
+
 /**
  * Adds a finely branched urban street tree (recessed cast-iron tree grate + curved trunk + forked limbs)
  * and registers alpha-cutout botanical leaf clusters into the shared foliage `InstancedMesh` accumulator!
@@ -2188,11 +2198,7 @@ function buildBranchedStreetTree(
   g.position.set(x, y, z);
   const rand = seededRandom(seed);
 
-  const barkMat = new THREE.MeshStandardMaterial({
-    color: '#3b2e25',
-    roughness: 0.92,
-    metalness: 0.02
-  });
+  const barkMat = SHARED_STREET_BARK_MAT;
 
   if (withGrate) {
     // Flush recessed square cast-iron sidewalk tree grate (1.28m × 1.28m)
@@ -2423,49 +2429,14 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   const roadReflectorGeo = createRoadLShapeGeometry(false);
   const roadReflector = new Reflector(roadReflectorGeo, {
     clipBias: 0.003,
-    textureWidth: 1024,
-    textureHeight: 1024,
+    textureWidth: 512,
+    textureHeight: 512,
     color: 0x62708a
   });
   roadReflector.rotation.x = -Math.PI / 2;
   roadReflector.position.y = ROAD_REFLECTOR_Y;
   roadReflector.renderOrder = 0;
-
-  // Guard against redundant re-rendering when the gym's interior North mirror renders its own virtual pass
-  const origReflectorOnBeforeRender = roadReflector.onBeforeRender;
-  let inRoadReflectorPass = false;
-  roadReflector.onBeforeRender = function (
-    renderer,
-    scene,
-    camera,
-    geometry,
-    material,
-    groupObj
-  ) {
-    if (inRoadReflectorPass) return;
-    // Skip internal Reflector virtual cameras (default PerspectiveCamera fov=50, aspect=1)
-    if (
-      camera instanceof THREE.PerspectiveCamera &&
-      camera.fov === 50 &&
-      camera.aspect === 1
-    ) {
-      return;
-    }
-    inRoadReflectorPass = true;
-    try {
-      origReflectorOnBeforeRender.call(
-        this,
-        renderer,
-        scene,
-        camera,
-        geometry,
-        material,
-        groupObj
-      );
-    } finally {
-      inRoadReflectorPass = false;
-    }
-  };
+  attachReflectorGuard(roadReflector, { parity: 0 });
   groundGroup.add(roadReflector);
 
   // --- PUDDLE-MASKED WET ASPHALT OVERLAY (0.004m above Reflector, NO clearcoat = ZERO glare orb!) ---
@@ -4738,7 +4709,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   });
   foliageMesh.instanceMatrix.needsUpdate = true;
   if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
-  foliageMesh.castShadow = true;
+  foliageMesh.castShadow = false;
   foliageMesh.receiveShadow = true;
   streetscapeGroup.add(foliageMesh);
 
@@ -4945,6 +4916,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   });
   const rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, RAIN_COUNT);
   rainMesh.frustumCulled = false;
+  rainMesh.layers.set(LAYER_NO_REFLECT);
 
   interface RainStreak {
     x: number;
@@ -4986,6 +4958,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   });
   const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_COUNT);
   splashMesh.frustumCulled = false;
+  splashMesh.layers.set(LAYER_NO_REFLECT);
 
   interface BallisticSplash {
     x0: number;
@@ -5045,6 +5018,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   const rippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, RIPPLE_COUNT);
   rippleMesh.frustumCulled = false;
   rippleMesh.renderOrder = 3;
+  rippleMesh.layers.set(LAYER_NO_REFLECT);
 
   const rippleSpots: { x: number; z: number; phase: number; speed: number; maxR: number }[] = [];
   for (let i = 0; i < RIPPLE_COUNT; i++) {
@@ -5079,6 +5053,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   );
   glassStreakMesh.frustumCulled = false;
   glassStreakMesh.renderOrder = 4;
+  glassStreakMesh.layers.set(LAYER_NO_REFLECT);
 
   interface GlassStreak {
     wall: 'south' | 'east';
@@ -5486,6 +5461,9 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       glassStreakMesh.instanceMatrix.needsUpdate = true;
     }
   };
+
+  // Batch all static skyscraper, street, sidewalk & prop meshes by material (zero visual change!)
+  mergeStaticMeshes(group, [...spinningFans, sedanVehicle.root, suvVehicle.root]);
 
   // Initialize default midnight rainy reflections & first frame matrices
   setMood('midnight');

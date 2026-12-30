@@ -17,11 +17,11 @@ export interface MusicStyleMeta {
 
 export const MUSIC_STYLES: MusicStyleMeta[] = [
   { id: 'off', label: '关闭音乐', shortLabel: '关', desc: '关闭背景音乐（保留器械拟真音效）' },
-  { id: 'zen', label: '舒缓宁静', shortLabel: '舒缓', desc: 'CC0 真实配乐 · 舒缓钢琴与湖畔冥想' },
-  { id: 'funk', label: '硬核放克', shortLabel: '放克', desc: 'CC0 真实配乐 · 硬核 Funk 铜管贝斯律动' },
-  { id: 'house', label: '潮流电音', shortLabel: '电音', desc: 'CC0 真实配乐 · 都市夜店电子律动' },
-  { id: 'phonk', label: '高能燃脂', shortLabel: '燃脂', desc: 'CC0 真实配乐 · 高燃 HIIT / DnB 冲刺' },
-  { id: 'lofi', label: '午夜爵士', shortLabel: '爵士', desc: 'CC0 真实配乐 · 午夜贝斯与酒廊爵士' }
+  { id: 'zen', label: '舒缓宁静', shortLabel: '舒缓', desc: '免费正版实录 · 吉他冥想、颂钵与静谧弦乐' },
+  { id: 'funk', label: '硬核放克', shortLabel: '放克', desc: '免费正版实录 · 纯正 Slap 贝斯、铜管与放克吉他律动' },
+  { id: 'house', label: '潮流电音', shortLabel: '电音', desc: '免费正版实录 · 轻奢 Deep House、Nu-Disco 与霓虹合成器' },
+  { id: 'phonk', label: '高能燃脂', shortLabel: '燃脂', desc: '免费正版实录 · 重低音 Club / HIIT 与极速 DnB 碎拍' },
+  { id: 'lofi', label: '午夜爵士', shortLabel: '爵士', desc: '免费正版实录 · 丝绒萨克斯、迷幻小号与午夜颤音琴爵士' }
 ];
 
 export interface WorldMeta {

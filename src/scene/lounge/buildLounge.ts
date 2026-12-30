@@ -2140,14 +2140,14 @@ export function buildLounge(ctx: SceneContext): void {
     waterGroup.add(refillBottle);
 
     // Animated sparkling glowing filtered water stream + splash ring!
-    const streamMat = new THREE.MeshPhysicalMaterial({
+    const streamMat = new THREE.MeshStandardMaterial({
       color: '#a8ecff',
       emissive: '#38c8ff',
       emissiveIntensity: 1.6,
       transparent: true,
       opacity: 0.82,
-      roughness: 0.06,
-      transmission: 0.4,
+      roughness: 0.08,
+      metalness: 0.1,
       toneMapped: false
     });
     const waterStream = new THREE.Mesh(

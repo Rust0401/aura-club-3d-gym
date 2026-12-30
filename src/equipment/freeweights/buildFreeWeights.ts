@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStaticMeshes } from '../../core/meshBatcher';
 import { LAYOUT } from '../../core/floorplan';
 import type { EquipmentControl, SceneContext } from '../../core/types';
 import {
@@ -1746,11 +1747,11 @@ function buildLuxuryDumbbell(kg: number, materials: MaterialLibrary): THREE.Grou
     new THREE.Vector2(headR - bevel, hl),
     new THREE.Vector2(0.016, hl)
   ];
-  const headGeo = new THREE.LatheGeometry(headProfile, 24);
+  const headGeo = new THREE.LatheGeometry(headProfile, 16);
   headGeo.rotateX(Math.PI / 2);
 
   const endMat = materials.createDumbbellEndMaterial(kg);
-  const endDiscGeo = new THREE.CircleGeometry(headR - bevel * 1.05, 24);
+  const endDiscGeo = new THREE.CircleGeometry(headR - bevel * 1.05, 16);
 
   for (const sz of [-1, 1]) {
     const centerZ = sz * (handleLen / 2 + hl);
@@ -1761,7 +1762,7 @@ function buildLuxuryDumbbell(kg: number, materials: MaterialLibrary): THREE.Grou
 
     // Champagne-brass accent trim ring at inner shoulder
     const trimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(headR * 0.72, 0.0032, 8, 24),
+      new THREE.TorusGeometry(headR * 0.72, 0.0032, 6, 16),
       materials.champagneBrass
     );
     trimRing.position.z = sz * (handleLen / 2 + 0.002);
@@ -1774,6 +1775,7 @@ function buildLuxuryDumbbell(kg: number, materials: MaterialLibrary): THREE.Grou
     db.add(cap);
   }
 
+  mergeStaticMeshes(db);
   return db;
 }
 

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { GYM_DIMS, LAYOUT } from '../../core/floorplan';
+import { attachReflectorGuard, LAYER_INTERIOR_EQUIP } from '../../core/reflectorGuard';
+import { mergeStaticMeshes } from '../../core/meshBatcher';
 import type { SceneContext } from '../../core/types';
 import type { MaterialLibrary } from '../../materials/materialFactory';
 import {
@@ -729,15 +731,22 @@ export function buildArchitecture(ctx: SceneContext): { ceilingGroup: THREE.Grou
   mirrorHousing.receiveShadow = true;
   shellGroup.add(mirrorHousing);
 
-  // Planar Reflector surface at exact z = -6.86
+  // Planar Reflector surface at exact z = -6.86 (guarded against nested world Reflectors + distance-throttled!)
   const reflectorGeo = new THREE.PlaneGeometry(mirrorW, mirrorH);
   const mirrorReflector = new Reflector(reflectorGeo, {
     clipBias: 0.003,
-    textureWidth: 1024,
-    textureHeight: 512,
+    textureWidth: 640,
+    textureHeight: 320,
     color: 0xbac3d2
   });
   mirrorReflector.position.set(mirrorCX, mirrorCY, mirrorZ);
+  attachReflectorGuard(mirrorReflector, {
+    parity: 1,
+    extraLayers: [LAYER_INTERIOR_EQUIP],
+    anchor: new THREE.Vector3(mirrorCX, mirrorCY, mirrorZ),
+    farDist: 22,
+    farInterval: 6
+  });
   shellGroup.add(mirrorReflector);
 
   // Recessed warm backlit perimeter cove LED strips behind mirror edge
@@ -1640,8 +1649,12 @@ export function buildArchitecture(ctx: SceneContext): { ceilingGroup: THREE.Grou
   ceilingGroup.add(hvacEastBody);
 
   // =========================================================================
-  // 8. ADD TO SCENE & REGISTER ASSEMBLY ORDER
+  // 8. STATIC BATCHING, ADD TO SCENE & REGISTER ASSEMBLY ORDER
   // =========================================================================
+  mergeStaticMeshes(plinthGroup);
+  mergeStaticMeshes(shellGroup, [mirrorReflector]);
+  mergeStaticMeshes(ceilingGroup);
+
   scene.add(plinthGroup);
   scene.add(shellGroup);
   scene.add(ceilingGroup);

@@ -2,6 +2,8 @@ import './styles/main.css';
 import * as THREE from 'three';
 import { createGymEngine } from './core/engine';
 import { GymAudio } from './core/audio';
+import { cullMicroShadows, setSubtreeLayer } from './core/meshBatcher';
+import { LAYER_INTERIOR_EQUIP, LAYER_NO_REFLECT } from './core/reflectorGuard';
 import { createMaterialLibrary } from './materials/materialFactory';
 import type {
   AOFootprint,
@@ -54,11 +56,20 @@ function bootstrap(): void {
 
   // Build core AURA CLUB luxury gym architecture & 29 interactive stations
   const { ceilingGroup } = buildArchitecture(ctx);
+  const equipStartIdx = engine.scene.children.length;
   buildLounge(ctx);
   buildCardioZone(ctx);
   buildFreeWeightsZone(ctx);
   buildStrengthMachines(ctx);
   buildFunctionalZone(ctx);
+
+  // Route interior equipment to LAYER_INTERIOR_EQUIP (visible in Main + Gym Mirror, skipped by
+  // outdoor street-puddle & alpine-lake reflectors) and cull shadows on tiny <0.34m bolts/caps
+  for (let i = equipStartIdx; i < engine.scene.children.length; i++) {
+    const child = engine.scene.children[i];
+    setSubtreeLayer(child, LAYER_INTERIOR_EQUIP, LAYER_NO_REFLECT);
+    cullMicroShadows(child, 0.34);
+  }
 
   // Bake high-resolution floor contact AO beneath all registered interior footprints
   engine.bakeFloorAO(aoFootprints);
@@ -113,6 +124,7 @@ function bootstrap(): void {
         42
       );
     }
+    engine.requestShadowUpdate();
 
     if (animateCamera && controller.getMode() === 'diorama') {
       controller.goToPreset('diorama');
@@ -186,6 +198,7 @@ function bootstrap(): void {
       controller.goToPreset(id);
     },
     getStats: () => ({
+      fps: engine.getFps(),
       calls: engine.renderer.info.render.calls,
       triangles: engine.renderer.info.render.triangles,
       geometries: engine.renderer.info.memory.geometries,
@@ -201,6 +214,7 @@ function bootstrap(): void {
 
   const clock = new THREE.Clock();
   let elapsed = 0;
+  let lastPerfHudUpdate = 0;
 
   const tick = () => {
     requestAnimationFrame(tick);
@@ -225,6 +239,15 @@ function bootstrap(): void {
     }
 
     engine.render();
+
+    if (elapsed - lastPerfHudUpdate >= 0.5) {
+      lastPerfHudUpdate = elapsed;
+      hud.setPerfStats(
+        engine.getFps(),
+        engine.renderer.info.render.calls,
+        engine.renderer.info.render.triangles
+      );
+    }
   };
 
   tick();
