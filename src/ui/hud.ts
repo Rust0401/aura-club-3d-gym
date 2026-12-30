@@ -1,11 +1,22 @@
 import { ZONE_PRESETS } from '../core/floorplan';
-import type { CameraMode, InteractiveItem, LightingMood, RoofMode } from '../core/types';
+import {
+  MUSIC_STYLES,
+  WORLD_LIST,
+  type CameraMode,
+  type InteractiveItem,
+  type LightingMood,
+  type MusicStyle,
+  type RoofMode,
+  type WorldId
+} from '../core/types';
 
 export interface HudActions {
   onMoodChange: (mood: LightingMood) => void;
+  onWorldChange: (world: WorldId) => void;
+  onMusicStyleChange: (style: MusicStyle) => void;
+  onMusicVolumeChange: (volume: number) => void;
   onRoofCycle: () => void;
   onToggleMute: () => boolean;
-  onToggleAmbient: () => boolean;
   onSelectPreset: (presetId: string) => void;
   onCloseInspector: () => void;
   onEnterRoam: () => void;
@@ -18,9 +29,12 @@ export class GymHud {
   private tooltipEl: HTMLDivElement;
   private inspectorEl: HTMLDivElement;
   private moodBtns = new Map<LightingMood, HTMLButtonElement>();
+  private worldBtns = new Map<WorldId, HTMLButtonElement>();
+  private musicBtns = new Map<MusicStyle, HTMLButtonElement>();
+  private eqBarsEl!: HTMLSpanElement;
+  private worldSubtitleEl!: HTMLDivElement;
   private roofBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
-  private ambientBtn!: HTMLButtonElement;
   private zoneBtns = new Map<string, HTMLButtonElement>();
 
   private currentItem: InteractiveItem | null = null;
@@ -40,21 +54,50 @@ export class GymHud {
   private buildDOM(): void {
     this.root.innerHTML = '';
 
-    // 1. Minimal luxury brand crest (top-left)
+    // 1. Top-left stack: Luxury Brand Crest + Exterior World Switcher
+    const leftStack = document.createElement('div');
+    leftStack.className = 'aura-left-stack';
+
     const brand = document.createElement('div');
-    brand.className = 'aura-glass aura-brand';
+    brand.className = 'aura-glass aura-brand-card';
     brand.innerHTML = `
       <span class="aura-brand-dot"></span>
       <div>
         <div class="aura-brand-title">AURA CLUB</div>
-        <div class="aura-brand-sub">ATELIER FITNESS · 24H INTERACTIVE 3D</div>
+        <div class="aura-brand-sub" id="aura-world-sub">雨夜霓虹街角 · 都市天际线</div>
       </div>
     `;
-    this.root.appendChild(brand);
+    this.worldSubtitleEl = brand.querySelector('#aura-world-sub') as HTMLDivElement;
+    leftStack.appendChild(brand);
 
-    // 2. Top-right lighting mood, roof & sound bar
-    const topBar = document.createElement('div');
-    topBar.className = 'aura-top-bar';
+    const worldPill = document.createElement('div');
+    worldPill.className = 'aura-glass aura-pill-group aura-world-pill';
+    const worldTag = document.createElement('span');
+    worldTag.className = 'aura-pill-tag';
+    worldTag.textContent = '场景';
+    worldPill.appendChild(worldTag);
+
+    for (const w of WORLD_LIST) {
+      const btn = document.createElement('button');
+      btn.className = `aura-btn ${w.id === 'metropolis' ? 'active' : ''}`;
+      btn.textContent = w.label;
+      btn.title = w.subtitle;
+      btn.addEventListener('click', () => {
+        this.setActiveWorld(w.id);
+        this.actions.onWorldChange(w.id);
+      });
+      this.worldBtns.set(w.id, btn);
+      worldPill.appendChild(btn);
+    }
+    leftStack.appendChild(worldPill);
+    this.root.appendChild(leftStack);
+
+    // 2. Top-right stack: Row 1 (Lighting Moods + Utility) & Row 2 (Multi-Genre Music Bar)
+    const rightStack = document.createElement('div');
+    rightStack.className = 'aura-right-stack';
+
+    const topRow = document.createElement('div');
+    topRow.className = 'aura-top-row';
 
     const moodPill = document.createElement('div');
     moodPill.className = 'aura-glass aura-pill-group';
@@ -74,7 +117,7 @@ export class GymHud {
       this.moodBtns.set(m.id, btn);
       moodPill.appendChild(btn);
     }
-    topBar.appendChild(moodPill);
+    topRow.appendChild(moodPill);
 
     const utilPill = document.createElement('div');
     utilPill.className = 'aura-glass aura-pill-group';
@@ -85,16 +128,6 @@ export class GymHud {
     this.roofBtn.title = '切换吊顶模式 (快捷键 R)';
     this.roofBtn.addEventListener('click', () => this.actions.onRoofCycle());
     utilPill.appendChild(this.roofBtn);
-
-    this.ambientBtn = document.createElement('button');
-    this.ambientBtn.className = 'aura-btn aura-icon-btn';
-    this.ambientBtn.textContent = '氛围音: 关';
-    this.ambientBtn.addEventListener('click', () => {
-      const on = this.actions.onToggleAmbient();
-      this.ambientBtn.textContent = on ? '氛围音: 开' : '氛围音: 关';
-      this.ambientBtn.classList.toggle('active', on);
-    });
-    utilPill.appendChild(this.ambientBtn);
 
     this.muteBtn = document.createElement('button');
     this.muteBtn.className = 'aura-btn aura-icon-btn';
@@ -107,12 +140,56 @@ export class GymHud {
 
     const cinemaBtn = document.createElement('button');
     cinemaBtn.className = 'aura-btn aura-icon-btn';
-    cinemaBtn.textContent = '纯净模式 (H)';
+    cinemaBtn.textContent = '纯净 (H)';
     cinemaBtn.addEventListener('click', () => document.body.classList.toggle('cinema-mode'));
     utilPill.appendChild(cinemaBtn);
 
-    topBar.appendChild(utilPill);
-    this.root.appendChild(topBar);
+    topRow.appendChild(utilPill);
+    rightStack.appendChild(topRow);
+
+    // Row 2: Multi-Style Music Synthesizer Deck
+    const musicRow = document.createElement('div');
+    musicRow.className = 'aura-glass aura-pill-group aura-music-bar';
+
+    this.eqBarsEl = document.createElement('span');
+    this.eqBarsEl.className = 'aura-eq';
+    this.eqBarsEl.innerHTML = '<i></i><i></i><i></i>';
+    musicRow.appendChild(this.eqBarsEl);
+
+    const musicTag = document.createElement('span');
+    musicTag.className = 'aura-pill-tag';
+    musicTag.textContent = '音乐';
+    musicRow.appendChild(musicTag);
+
+    for (const ms of MUSIC_STYLES) {
+      const btn = document.createElement('button');
+      btn.className = `aura-btn aura-music-btn ${ms.id === 'off' ? 'active' : ''}`;
+      btn.textContent = ms.shortLabel;
+      btn.title = ms.desc;
+      btn.addEventListener('click', () => {
+        this.setActiveMusicStyle(ms.id);
+        this.actions.onMusicStyleChange(ms.id);
+      });
+      this.musicBtns.set(ms.id, btn);
+      musicRow.appendChild(btn);
+    }
+
+    const volWrap = document.createElement('div');
+    volWrap.className = 'aura-vol-wrap';
+    const volSlider = document.createElement('input');
+    volSlider.type = 'range';
+    volSlider.min = '0';
+    volSlider.max = '100';
+    volSlider.value = '72';
+    volSlider.title = '背景音乐音量';
+    volSlider.addEventListener('input', () => {
+      this.actions.onMusicVolumeChange(parseFloat(volSlider.value) / 100);
+    });
+    volWrap.appendChild(volSlider);
+    musicRow.appendChild(volWrap);
+
+    rightStack.appendChild(musicRow);
+    this.root.appendChild(rightStack);
 
     // 3. Bottom-left navigation hints
     const hints = document.createElement('div');
@@ -120,8 +197,8 @@ export class GymHud {
     hints.innerHTML = `
       <span><span class="aura-kbd">拖拽</span>旋转</span>
       <span><span class="aura-kbd">滚轮</span>缩放</span>
-      <span><span class="aura-kbd">点击器械</span>聚焦互动</span>
-      <span><span class="aura-kbd">WASD</span>室内漫游</span>
+      <span><span class="aura-kbd">点击器械</span>互动</span>
+      <span><span class="aura-kbd">WASD</span>室内外漫游</span>
       <span><span class="aura-kbd">ESC</span>全景</span>
       <span><span class="aura-kbd">H</span>隐藏界面</span>
     `;
@@ -152,6 +229,19 @@ export class GymHud {
     this.moodBtns.forEach((btn, id) => btn.classList.toggle('active', id === mood));
   }
 
+  public setActiveWorld(world: WorldId): void {
+    this.worldBtns.forEach((btn, id) => btn.classList.toggle('active', id === world));
+    const meta = WORLD_LIST.find((w) => w.id === world);
+    if (meta && this.worldSubtitleEl) {
+      this.worldSubtitleEl.textContent = meta.subtitle;
+    }
+  }
+
+  public setActiveMusicStyle(style: MusicStyle): void {
+    this.musicBtns.forEach((btn, id) => btn.classList.toggle('active', id === style));
+    this.eqBarsEl.classList.toggle('playing', style !== 'off');
+  }
+
   public setRoofMode(mode: RoofMode): void {
     const map: Record<RoofMode, string> = {
       auto: '屋顶: 自动',
@@ -169,11 +259,6 @@ export class GymHud {
     if (mode === 'diorama') {
       this.setActiveZone('diorama');
     }
-  }
-
-  public updateAmbientState(on: boolean): void {
-    this.ambientBtn.textContent = on ? '氛围音: 开' : '氛围音: 关';
-    this.ambientBtn.classList.toggle('active', on);
   }
 
   public setHover(item: InteractiveItem | null, x: number, y: number): void {

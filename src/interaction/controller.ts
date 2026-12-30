@@ -16,6 +16,13 @@ export class GymController {
   private domElement: HTMLElement;
   private items: InteractiveItem[] = [];
   private colliders: ColliderBox[] = [];
+  private worldColliders: ColliderBox[] = [];
+  private walkBounds: ColliderBox = { minX: -20.2, maxX: 20.2, minZ: -16.2, maxZ: 16.2 };
+  private dioramaView: { pos: THREE.Vector3; target: THREE.Vector3; maxDist: number } = {
+    pos: new THREE.Vector3(27.5, 19.6, 29.8),
+    target: new THREE.Vector3(0, 1.2, -0.4),
+    maxDist: 64
+  };
   private callbacks: InteractionCallbacks;
 
   private raycaster = new THREE.Raycaster();
@@ -78,8 +85,8 @@ export class GymController {
     this.controls.maxPolarAngle = Math.PI / 2 - 0.03;
     this.controls.minPolarAngle = 0.14;
     this.controls.minDistance = 1.6;
-    this.controls.maxDistance = 42;
-    this.controls.target.set(0, 1.1, -0.4);
+    this.controls.maxDistance = 64;
+    this.controls.target.set(0, 1.2, -0.4);
     this.controls.update();
 
     // Prevent camera from dipping below interior floor or clipping above closed ceiling during indoor orbit
@@ -106,6 +113,23 @@ export class GymController {
 
   public setColliders(colliders: ColliderBox[]): void {
     this.colliders = colliders;
+  }
+
+  public setWorldNavigation(
+    walkBounds: ColliderBox,
+    worldColliders: ColliderBox[],
+    dioramaPos: [number, number, number],
+    dioramaTarget: [number, number, number],
+    maxDist: number
+  ): void {
+    this.walkBounds = walkBounds;
+    this.worldColliders = worldColliders;
+    this.dioramaView.pos.set(...dioramaPos);
+    this.dioramaView.target.set(...dioramaTarget);
+    this.dioramaView.maxDist = maxDist;
+    if (this.mode === 'diorama') {
+      this.controls.maxDistance = maxDist;
+    }
   }
 
   public setCeilingGroup(group: THREE.Object3D | null): void {
@@ -179,6 +203,8 @@ export class GymController {
     this.clearHover();
     if (presetId === 'diorama') {
       this.clearSelection();
+      this.flyTo(this.dioramaView.pos, this.dioramaView.target, 'diorama', 0.95);
+      return;
     }
     this.flyTo(
       new THREE.Vector3(...p.position),
@@ -238,7 +264,7 @@ export class GymController {
   private configureControlsForMode(mode: CameraMode): void {
     if (mode === 'diorama') {
       this.controls.minDistance = 5.5;
-      this.controls.maxDistance = 42;
+      this.controls.maxDistance = this.dioramaView.maxDist;
       this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
       this.controls.enablePan = true;
     } else if (mode === 'focus') {
@@ -362,16 +388,36 @@ export class GymController {
 
   private isPositionBlocked(x: number, z: number): boolean {
     const pad = 0.34;
-    // Outer slab boundary
-    if (x < -9.45 || x > 9.45 || z < -6.65 || z > 7.75) return true;
-
-    // South curtain wall collision (allow passing through the automatic door opening x in [-7.65, -5.35])
-    if (z > 4.82 && z < 5.58) {
-      if (x < -7.55 || x > -5.45) return true;
+    // Active world outer walkable boundary
+    if (
+      x < this.walkBounds.minX ||
+      x > this.walkBounds.maxX ||
+      z < this.walkBounds.minZ ||
+      z > this.walkBounds.maxZ
+    ) {
+      return true;
     }
 
-    // Registered equipment & furniture colliders
+    // Solid interior walls (allow passing freely through South automatic door x in [-7.55, -5.45])
+    // South curtain wall z ≈ 5.2
+    if (z > 4.82 && z < 5.58 && x > -10.1 && x < 10.1) {
+      if (x < -7.55 || x > -5.45) return true;
+    }
+    // North wall z ≈ -7.0
+    if (z > -7.38 && z < -6.62 && x > -10.1 && x < 10.1) return true;
+    // West wall x ≈ -9.8
+    if (x > -10.18 && x < -9.42 && z > -7.3 && z < 5.5) return true;
+    // East glass wall x ≈ 9.8
+    if (x > 9.42 && x < 10.18 && z > -7.3 && z < 5.5) return true;
+
+    // Registered interior equipment & furniture colliders
     for (const c of this.colliders) {
+      if (x > c.minX - pad && x < c.maxX + pad && z > c.minZ - pad && z < c.maxZ + pad) {
+        return true;
+      }
+    }
+    // Active exterior world colliders (buildings, parked cars, water pond, boulders)
+    for (const c of this.worldColliders) {
       if (x > c.minX - pad && x < c.maxX + pad && z > c.minZ - pad && z < c.maxZ + pad) {
         return true;
       }
