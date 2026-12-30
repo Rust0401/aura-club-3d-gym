@@ -1,0 +1,375 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 42%, #151b2e 0%, #0a0d17 65%, #05070d 100%);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #f2f4f8;
+  -webkit-font-smoothing: antialiased;
+}
+
+#scene-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: grab;
+}
+
+#scene-canvas:active {
+  cursor: grabbing;
+}
+
+#hud-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  transition: opacity 0.35s ease;
+}
+
+body.cinema-mode #hud-root {
+  opacity: 0;
+  pointer-events: none !important;
+}
+
+body.cinema-mode #hud-root * {
+  pointer-events: none !important;
+}
+
+/* Luxury glassmorphic tokens */
+.aura-glass {
+  background: rgba(12, 15, 24, 0.68);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 245, 228, 0.12);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.aura-brand {
+  position: fixed;
+  top: 20px;
+  left: 22px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  pointer-events: auto;
+}
+
+.aura-brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e8c28a;
+  box-shadow: 0 0 12px #e8c28a;
+}
+
+.aura-brand-title {
+  font-size: 13px;
+  letter-spacing: 0.24em;
+  font-weight: 600;
+  color: #f8f3ea;
+}
+
+.aura-brand-sub {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(232, 194, 138, 0.78);
+  margin-top: 2px;
+}
+
+.aura-top-bar {
+  position: fixed;
+  top: 20px;
+  right: 22px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.aura-pill-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+}
+
+.aura-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(242, 244, 248, 0.82);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.aura-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.aura-btn.active {
+  color: #101218;
+  background: linear-gradient(135deg, #f0d3a5 0%, #d4a66a 100%);
+  box-shadow: 0 2px 12px rgba(212, 166, 106, 0.38);
+  font-weight: 600;
+}
+
+.aura-icon-btn {
+  padding: 7px 12px;
+  border-radius: 999px;
+}
+
+/* Hover Tooltip */
+.aura-tooltip {
+  position: fixed;
+  pointer-events: none;
+  padding: 7px 13px;
+  border-radius: 10px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  transform: translate(-50%, -135%) scale(0.95);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 20;
+}
+
+.aura-tooltip.visible {
+  opacity: 1;
+  transform: translate(-50%, -145%) scale(1);
+}
+
+.aura-tooltip-zone {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #e8c28a;
+  text-transform: uppercase;
+}
+
+.aura-tooltip-name {
+  font-weight: 600;
+  color: #fff;
+}
+
+.aura-tooltip-hint {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.56);
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+/* Equipment Inspector Dock */
+.aura-inspector {
+  position: fixed;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  opacity: 0;
+  pointer-events: none;
+  min-width: 380px;
+  max-width: min(620px, calc(100vw - 40px));
+  padding: 15px 20px;
+  border-radius: 18px;
+  transition: opacity 0.25s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 15;
+}
+
+.aura-inspector.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+.aura-inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.aura-inspector-tag {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #e8c28a;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.aura-inspector-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.aura-inspector-desc {
+  font-size: 12px;
+  color: rgba(242, 244, 248, 0.68);
+  margin-top: 2px;
+}
+
+.aura-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  flex-shrink: 0;
+  transition: background 0.18s;
+}
+
+.aura-close-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.aura-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.aura-ctrl-btn {
+  appearance: none;
+  border: 1px solid rgba(232, 194, 138, 0.28);
+  background: rgba(232, 194, 138, 0.1);
+  color: #f6e7cc;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 7px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.aura-ctrl-btn:hover {
+  background: rgba(232, 194, 138, 0.22);
+  border-color: rgba(232, 194, 138, 0.55);
+}
+
+.aura-ctrl-btn.primary {
+  background: linear-gradient(135deg, #f0d3a5 0%, #c99756 100%);
+  color: #111319;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.aura-ctrl-btn.primary:hover {
+  filter: brightness(1.08);
+}
+
+.aura-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+}
+
+.aura-slider-wrap label {
+  color: rgba(242, 244, 248, 0.72);
+  white-space: nowrap;
+}
+
+.aura-slider-wrap input[type="range"] {
+  width: 96px;
+  accent-color: #e8c28a;
+  cursor: pointer;
+}
+
+.aura-slider-val {
+  min-width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #e8c28a;
+  font-weight: 600;
+}
+
+/* Bottom subtle key hint */
+.aura-footer-hints {
+  position: fixed;
+  bottom: 18px;
+  left: 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  font-size: 11px;
+  color: rgba(242, 244, 248, 0.68);
+  pointer-events: auto;
+}
+
+.aura-kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4e3c6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  margin-right: 4px;
+}
+
+.aura-cinema-badge {
+  position: fixed;
+  bottom: 16px;
+  right: 20px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: rgba(242, 244, 248, 0.6);
+  pointer-events: auto;
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.2s;
+}
+
+.aura-cinema-badge:hover {
+  opacity: 1;
+}
+
+/* Quick Zone Jump Bar */
+.aura-zone-bar {
+  position: fixed;
+  bottom: 18px;
+  right: 22px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  pointer-events: auto;
+}
