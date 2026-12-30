@@ -1,18 +1,21 @@
+import { MusicEngine } from './musicEngine';
+import type { MusicStyle } from './types';
+
 /**
- * Procedural Web Audio API foley & ambient synthesizer.
+ * Procedural Web Audio API foley + multi-genre real-time music synthesizer bridge.
  * Zero external audio assets required — works 100% offline.
  */
 export class GymAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
-  private ambientActive = false;
-  private ambientGain: GainNode | null = null;
-  private ambientOscs: OscillatorNode[] = [];
+  private music = new MusicEngine();
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
@@ -27,13 +30,58 @@ export class GymAudio {
   }
 
   public isAmbientOn(): boolean {
-    return this.ambientActive;
+    return this.music.getStyle() !== 'off';
+  }
+
+  public getMusicStyle(): MusicStyle {
+    return this.music.getStyle();
+  }
+
+  public getMusicVolume(): number {
+    return this.music.getVolume();
+  }
+
+  public getBeatEnergy(): number {
+    if (this.muted) return 0;
+    return this.music.getBeatEnergy();
+  }
+
+  public setMusicStyle(style: MusicStyle): void {
+    if (style === 'off') {
+      this.music.setStyle('off', this.ctx);
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      // Remember requested style even if muted so unmuting resumes it
+      this.music.setStyle(style, null);
+      return;
+    }
+    this.music.setStyle(style, ctx);
+    this.music.setMuted(this.muted);
+  }
+
+  public setMusicVolume(v: number): void {
+    this.music.setVolume(v);
+  }
+
+  public cycleMusicStyle(): MusicStyle {
+    const order: MusicStyle[] = ['zen', 'funk', 'house', 'phonk', 'lofi', 'off'];
+    const cur = this.music.getStyle();
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.setMusicStyle(next);
+    return next;
   }
 
   public setMuted(mute: boolean): void {
     this.muted = mute;
-    if (this.ambientGain && this.ctx) {
-      this.ambientGain.gain.setTargetAtTime(mute || !this.ambientActive ? 0 : 0.035, this.ctx.currentTime, 0.12);
+    this.music.setMuted(mute);
+    if (!mute && this.music.getStyle() !== 'off') {
+      const ctx = this.ensureContext();
+      if (ctx) {
+        this.music.setStyle(this.music.getStyle(), ctx);
+        this.music.setMuted(false);
+      }
     }
   }
 
@@ -42,47 +90,14 @@ export class GymAudio {
     return this.muted;
   }
 
+  /** Backward-compatible toggle used by studio speakers or legacy callers */
   public toggleAmbient(): boolean {
-    this.ambientActive = !this.ambientActive;
-    const ctx = this.ensureContext();
-    if (!ctx) return this.ambientActive;
-
-    if (this.ambientActive && this.ambientOscs.length === 0) {
-      const master = ctx.createGain();
-      master.gain.value = 0;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 340;
-      filter.Q.value = 1.2;
-
-      master.connect(filter);
-      filter.connect(ctx.destination);
-      this.ambientGain = master;
-
-      // Warm luxury architectural lounge chord (Dmin9 voicing)
-      const freqs = [73.42, 110.0, 130.81, 164.81, 220.0];
-      freqs.forEach((f, idx) => {
-        const osc = ctx.createOscillator();
-        osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
-        osc.frequency.value = f;
-        osc.detune.value = (idx - 2) * 3.5;
-        const g = ctx.createGain();
-        g.gain.value = idx === 0 ? 0.35 : 0.16;
-        osc.connect(g);
-        g.connect(master);
-        osc.start();
-        this.ambientOscs.push(osc);
-      });
+    if (this.music.getStyle() === 'off') {
+      this.setMusicStyle('funk');
+      return true;
     }
-
-    if (this.ambientGain) {
-      this.ambientGain.gain.setTargetAtTime(
-        this.ambientActive && !this.muted ? 0.038 : 0,
-        ctx.currentTime,
-        0.35
-      );
-    }
-    return this.ambientActive;
+    this.setMusicStyle('off');
+    return false;
   }
 
   /** Metallic Olympic plate / dumbbell clink */

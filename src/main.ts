@@ -3,7 +3,15 @@ import * as THREE from 'three';
 import { createGymEngine } from './core/engine';
 import { GymAudio } from './core/audio';
 import { createMaterialLibrary } from './materials/materialFactory';
-import type { AOFootprint, ColliderBox, InteractiveItem, LightingMood, SceneContext } from './core/types';
+import type {
+  AOFootprint,
+  ColliderBox,
+  InteractiveItem,
+  LightingMood,
+  MusicStyle,
+  SceneContext,
+  WorldId
+} from './core/types';
 import { GymController } from './interaction/controller';
 import { GymHud } from './ui/hud';
 import { buildArchitecture } from './scene/architecture/buildArchitecture';
@@ -12,6 +20,10 @@ import { buildCardioZone } from './equipment/cardio/buildCardio';
 import { buildFreeWeightsZone } from './equipment/freeweights/buildFreeWeights';
 import { buildStrengthMachines } from './equipment/machines/buildMachines';
 import { buildFunctionalZone } from './equipment/functional/buildFunctional';
+import { WORLD_BOUNDS, type ExteriorWorldHandle } from './scene/worlds/worldTypes';
+import { buildMetropolisWorld } from './scene/worlds/buildMetropolis';
+import { buildTownWorld } from './scene/worlds/buildTown';
+import { buildNatureWorld } from './scene/worlds/buildNature';
 
 function bootstrap(): void {
   const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement | null;
@@ -41,7 +53,7 @@ function bootstrap(): void {
     registerDynamicUpdater: (fn) => dynamicUpdaters.push(fn)
   };
 
-  // Build all architectural & equipment zones
+  // Build core AURA CLUB luxury gym architecture & 29 interactive stations
   const { ceilingGroup } = buildArchitecture(ctx);
   buildLounge(ctx);
   buildCardioZone(ctx);
@@ -49,8 +61,24 @@ function bootstrap(): void {
   buildStrengthMachines(ctx);
   buildFunctionalZone(ctx);
 
-  // Bake high-resolution floor contact AO beneath all registered equipment footprints
+  // Bake high-resolution floor contact AO beneath all registered interior footprints
   engine.bakeFloorAO(aoFootprints);
+
+  // Build all 3 switchable exterior diorama worlds (only active world renders & updates!)
+  const worldMap = new Map<WorldId, ExteriorWorldHandle>();
+  const worldList = [
+    buildMetropolisWorld({ materials }),
+    buildTownWorld({ materials }),
+    buildNatureWorld({ materials })
+  ];
+  for (const w of worldList) {
+    w.group.visible = false;
+    engine.scene.add(w.group);
+    worldMap.set(w.id, w);
+  }
+
+  let activeWorldId: WorldId = 'metropolis';
+  let activeWorld: ExteriorWorldHandle | null = null;
 
   // Wire HUD & Interaction Controller
   let hud!: GymHud;
@@ -61,11 +89,50 @@ function bootstrap(): void {
     onRoofModeChange: (mode) => hud.setRoofMode(mode)
   });
 
+  const applyWorld = (worldId: WorldId, animateCamera = true): void => {
+    activeWorldId = worldId;
+    worldMap.forEach((handle, id) => {
+      handle.group.visible = id === worldId;
+    });
+    activeWorld = worldMap.get(worldId) ?? null;
+
+    if (activeWorld) {
+      activeWorld.setMood(engine.getMood());
+      controller.setWorldNavigation(
+        WORLD_BOUNDS.walkBoundsExpanded,
+        activeWorld.colliders,
+        activeWorld.dioramaCamera.position,
+        activeWorld.dioramaCamera.target,
+        66
+      );
+    } else {
+      // Original v1.0 standalone plinth mode
+      controller.setWorldNavigation(
+        WORLD_BOUNDS.walkBoundsPlinth,
+        [],
+        [17.2, 13.8, 19.2],
+        [0, 1.1, -0.4],
+        42
+      );
+    }
+
+    if (animateCamera && controller.getMode() === 'diorama') {
+      controller.goToPreset('diorama');
+    }
+  };
+
+  const applyMood = (mood: LightingMood): void => {
+    engine.setMood(mood);
+    activeWorld?.setMood(mood);
+  };
+
   hud = new GymHud(hudRoot, {
-    onMoodChange: (mood: LightingMood) => engine.setMood(mood),
+    onMoodChange: (mood) => applyMood(mood),
+    onWorldChange: (world) => applyWorld(world, true),
+    onMusicStyleChange: (style: MusicStyle) => audio.setMusicStyle(style),
+    onMusicVolumeChange: (v: number) => audio.setMusicVolume(v),
     onRoofCycle: () => controller.cycleRoofMode(),
     onToggleMute: () => audio.toggleMute(),
-    onToggleAmbient: () => audio.toggleAmbient(),
     onSelectPreset: (id) => controller.goToPreset(id),
     onCloseInspector: () => controller.clearSelection(),
     onEnterRoam: () => controller.enterRoamMode()
@@ -76,10 +143,18 @@ function bootstrap(): void {
   controller.setCeilingGroup(ceilingGroup);
   controller.registerAssembly(assemblyGroups);
 
-  // Keep ambient HUD button synced when triggered via 3D studio speakers
-  let lastAmbient = audio.isAmbientOn();
+  // Activate default Metropolis world cleanly on startup
+  applyWorld('metropolis', false);
+  const startWorld = worldMap.get('metropolis');
+  if (startWorld) {
+    engine.camera.position.set(...startWorld.dioramaCamera.position);
+    controller.controls.target.set(...startWorld.dioramaCamera.target);
+    controller.controls.update();
+  }
 
-  // Optional window inspection handle for QA & keyboard/camera diagnostics
+  let lastMusicStyle: MusicStyle = audio.getMusicStyle();
+
+  // QA & inspection handle
   (window as unknown as Record<string, unknown>).__auraGym = {
     listItems: () => interactiveItems.map((i) => ({ id: i.id, name: i.name, zone: i.zone })),
     focusItem: (id: string, trigger = false) => {
@@ -88,8 +163,17 @@ function bootstrap(): void {
       return Boolean(found);
     },
     setMood: (mood: LightingMood) => {
-      engine.setMood(mood);
+      applyMood(mood);
       hud.setActiveMood(mood);
+    },
+    setWorld: (world: WorldId) => {
+      applyWorld(world, true);
+      hud.setActiveWorld(world);
+    },
+    getWorld: () => activeWorldId,
+    setMusic: (style: MusicStyle) => {
+      audio.setMusicStyle(style);
+      hud.setActiveMusicStyle(style);
     },
     setRoof: (mode: 'auto' | 'open' | 'closed') => controller.setRoofMode(mode),
     goPreset: (id: string) => {
@@ -101,7 +185,9 @@ function bootstrap(): void {
       triangles: engine.renderer.info.render.triangles,
       geometries: engine.renderer.info.memory.geometries,
       textures: engine.renderer.info.memory.textures,
-      interactiveCount: interactiveItems.length
+      interactiveCount: interactiveItems.length,
+      world: activeWorldId,
+      music: audio.getMusicStyle()
     })
   };
 
@@ -123,11 +209,12 @@ function bootstrap(): void {
     for (let i = 0; i < dynamicUpdaters.length; i++) {
       dynamicUpdaters[i](dt, elapsed);
     }
+    activeWorld?.update(dt, elapsed);
 
-    const curAmbient = audio.isAmbientOn();
-    if (curAmbient !== lastAmbient) {
-      lastAmbient = curAmbient;
-      hud.updateAmbientState(curAmbient);
+    const curMusic = audio.getMusicStyle();
+    if (curMusic !== lastMusicStyle) {
+      lastMusicStyle = curMusic;
+      hud.setActiveMusicStyle(curMusic);
     }
 
     engine.render();

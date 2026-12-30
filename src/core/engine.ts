@@ -91,8 +91,8 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
   scene.background = new THREE.Color('#11182c');
   scene.fog = new THREE.FogExp2('#11182c', 0.0095);
 
-  const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.12, 130);
-  camera.position.set(17.2, 13.8, 19.2);
+  const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.12, 190);
+  camera.position.set(27.5, 19.6, 29.8);
 
   // Post-processing with selective UnrealBloomPass (threshold > 1.0 only blooms emissive LEDs/screens)
   const composer = new EffectComposer(renderer);
@@ -113,15 +113,15 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
   scene.add(hemi);
 
   const keyLight = new THREE.DirectionalLight('#c4d8ff', 1.45);
-  keyLight.position.set(14, 20, 16);
+  keyLight.position.set(18, 26, 20);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2048, 2048);
   keyLight.shadow.camera.near = 2;
-  keyLight.shadow.camera.far = 55;
-  keyLight.shadow.camera.left = -15;
-  keyLight.shadow.camera.right = 15;
-  keyLight.shadow.camera.top = 13;
-  keyLight.shadow.camera.bottom = -13;
+  keyLight.shadow.camera.far = 85;
+  keyLight.shadow.camera.left = -26;
+  keyLight.shadow.camera.right = 26;
+  keyLight.shadow.camera.top = 24;
+  keyLight.shadow.camera.bottom = -24;
   keyLight.shadow.bias = -0.0005;
   keyLight.shadow.normalBias = 0.025;
   scene.add(keyLight);
@@ -168,21 +168,21 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
     if (mood === 'midnight') {
       scene.background = new THREE.Color('#11182c');
       (scene.fog as THREE.FogExp2).color.set('#11182c');
-      (scene.fog as THREE.FogExp2).density = 0.0092;
+      (scene.fog as THREE.FogExp2).density = 0.0068;
       renderer.toneMappingExposure = 1.14;
       bloomPass.strength = 0.34;
       bloomPass.threshold = 1.02;
 
       hemi.color.set('#96baff');
       hemi.groundColor.set('#2c241e');
-      hemi.intensity = 0.64;
+      hemi.intensity = 0.68;
 
       keyLight.color.set('#c4daff');
-      keyLight.intensity = 1.4;
-      keyLight.position.set(14, 20, 16);
+      keyLight.intensity = 1.42;
+      keyLight.position.set(18, 26, 20);
 
       rimLight.color.set('#ffcf99');
-      rimLight.intensity = 0.62;
+      rimLight.intensity = 0.65;
 
       interiorLights.forEach((l, i) => {
         l.color.set('#ffd9a8');
@@ -191,46 +191,46 @@ export function createGymEngine(canvas: HTMLCanvasElement): GymEngine {
       exteriorLight.color.set('#ffcb88');
       exteriorLight.intensity = 4.8;
     } else if (mood === 'dusk') {
-      scene.background = new THREE.Color('#191421');
-      (scene.fog as THREE.FogExp2).color.set('#191421');
-      (scene.fog as THREE.FogExp2).density = 0.0095;
+      scene.background = new THREE.Color('#1c1626');
+      (scene.fog as THREE.FogExp2).color.set('#1c1626');
+      (scene.fog as THREE.FogExp2).density = 0.0065;
       renderer.toneMappingExposure = 1.16;
       bloomPass.strength = 0.38;
       bloomPass.threshold = 0.98;
 
       hemi.color.set('#ffb88c');
       hemi.groundColor.set('#2c1f29');
-      hemi.intensity = 0.72;
+      hemi.intensity = 0.78;
 
       keyLight.color.set('#ff9b54');
       keyLight.intensity = 2.6;
-      keyLight.position.set(22, 10.5, 18);
+      keyLight.position.set(26, 13.5, 22);
 
       rimLight.color.set('#7aa2ff');
-      rimLight.intensity = 0.65;
+      rimLight.intensity = 0.68;
 
       interiorLights.forEach((l, i) => {
         l.color.set('#ffe0b8');
         l.intensity = interiorLightDefs[i][3] * 0.85;
       });
       exteriorLight.color.set('#ffb46a');
-      exteriorLight.intensity = 8;
+      exteriorLight.intensity = 5.5;
     } else {
       // Morning Studio
       scene.background = new THREE.Color('#dce3ee');
       (scene.fog as THREE.FogExp2).color.set('#dce3ee');
-      (scene.fog as THREE.FogExp2).density = 0.006;
+      (scene.fog as THREE.FogExp2).density = 0.0042;
       renderer.toneMappingExposure = 1.06;
       bloomPass.strength = 0.16;
       bloomPass.threshold = 1.18;
 
       hemi.color.set('#f5f9ff');
       hemi.groundColor.set('#8f887d');
-      hemi.intensity = 1.18;
+      hemi.intensity = 1.22;
 
       keyLight.color.set('#fff5e6');
       keyLight.intensity = 2.35;
-      keyLight.position.set(16, 24, 15);
+      keyLight.position.set(20, 28, 18);
 
       rimLight.color.set('#c7deff');
       rimLight.intensity = 0.7;

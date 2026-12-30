@@ -2659,27 +2659,27 @@ function buildStudioSpeakers(ctx: SceneContext, parent: THREE.Group): void {
 
   let pulseBoost = 0;
 
-  const toggleSound = () => {
-    ctx.audio.toggleAmbient();
-    pulseBoost = 1.6;
-  };
-
   const getControls = (): EquipmentControl[] => [
     {
-      type: 'toggle',
-      key: 'ambient',
-      label: '开启空间氛围音',
-      activeLabel: '关闭空间氛围音',
-      value: ctx.audio.isAmbientOn()
+      type: 'select',
+      key: 'musicStyle',
+      label: '背景曲风',
+      value: ctx.audio.getMusicStyle(),
+      options: [
+        { value: 'off', label: '关闭' },
+        { value: 'zen', label: '舒缓' },
+        { value: 'funk', label: '硬核放克' },
+        { value: 'house', label: '潮酷浩室' },
+        { value: 'phonk', label: '赛博燃脂' },
+        { value: 'lofi', label: '午夜爵士' }
+      ]
     }
   ];
 
   const onControlChange = (key: string, value: boolean | number | string) => {
-    if (key === 'ambient') {
-      const wantOn = Boolean(value);
-      if (wantOn !== ctx.audio.isAmbientOn()) {
-        toggleSound();
-      }
+    if (key === 'musicStyle') {
+      ctx.audio.setMusicStyle(value as 'off' | 'zen' | 'funk' | 'house' | 'phonk' | 'lofi');
+      pulseBoost = 1.6;
     }
   };
 
@@ -2687,26 +2687,28 @@ function buildStudioSpeakers(ctx: SceneContext, parent: THREE.Group): void {
     id: 'functional-sound-system',
     name: 'AURA 空间音响系统',
     zone: '空间声学系统',
-    description: '四通道壁挂式建筑声学扬声器，点击一键启停沉浸式深邃奢华氛围音。',
+    description: '四通道壁挂建筑声学扬声器，灯环随实时鼓点节拍律动，支持 5 种曲风无缝切换。',
     object: speakersGroup,
     focusPosition: new THREE.Vector3(3.6, 2.75, -4.35),
     focusTarget: new THREE.Vector3(3.6, 3.55, -6.82),
     getControls,
     onControlChange,
     onQuickInteract: () => {
-      toggleSound();
+      ctx.audio.cycleMusicStyle();
+      pulseBoost = 1.6;
     },
     update: (dt: number, elapsed: number) => {
       const step = Math.min(dt, 0.05);
       pulseBoost = Math.max(0, pulseBoost - step * 2.4);
 
       const isOn = ctx.audio.isAmbientOn();
+      const beat = ctx.audio.getBeatEnergy();
       const targetIntensity = isOn
-        ? 1.45 + Math.sin(elapsed * 2.6) * 0.42 + Math.sin(elapsed * 5.2) * 0.14 + pulseBoost
+        ? 1.15 + beat * 1.95 + Math.sin(elapsed * 2.6) * 0.18 + pulseBoost
         : 0.28 + pulseBoost * 0.45;
 
       speakerLedMat.emissiveIntensity +=
-        (targetIntensity - speakerLedMat.emissiveIntensity) * Math.min(1, step * 8);
+        (targetIntensity - speakerLedMat.emissiveIntensity) * Math.min(1, step * 14);
     }
   });
 }
