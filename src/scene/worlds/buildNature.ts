@@ -1607,116 +1607,386 @@ function createIrregularFlagstoneGeometry(
 }
 
 /**
- * Builds an architectural stratified granite cliff rock with sharp angular geological
- * cleavage planes & terraced ledges, applying velvet alpine moss ONLY to upward-facing
- * ledges (normal.y > 0.58) while keeping vertical & undercut planes crisp fractured granite!
+ * Builds a high-resolution craggy stratified basalt/granite rock formation with:
+ * - 9 sharp tectonic fracture cleavage facets + true stepped sedimentary strata ledges
+ * - Carved 3D jointing fissure cracks + geometric ridge/cavity curvature evaluation
+ * - True 32-degree Crease-Angle Split Normals (smooth across continuous rock faces, razor-crisp
+ *   across fracture ridges, strata risers & cracks — neither rubbery round pebbles nor coarse origami!)
+ * - Calibrated mineral strata colors, weathered pale ridge edge-wear highlights, deep cavity AO,
+ *   and raised 3D vibrant emerald alpine cushion-moss shelves.
  */
 function createStratifiedRockGeometry(
   rx: number,
   ry: number,
   rz: number,
   seed: number,
-  mossStrength = 0.85
+  mossStrength = 0.85,
+  detail = 3,
+  wetness = 0.0
 ): THREE.BufferGeometry {
   const rand = seededRandom(seed);
-  const baseGeo = new THREE.IcosahedronGeometry(1, 2);
-  const geo = baseGeo.toNonIndexed();
-  baseGeo.dispose();
+  const rawGeo = new THREE.IcosahedronGeometry(1, detail);
+  const rawPos = rawGeo.attributes.position;
 
-  const pos = geo.attributes.position;
-  const p1 = rand() * 10;
-  const p2 = rand() * 10;
-  const p3 = rand() * 10;
+  // 1) Weld coincident unit-sphere vertices so we have full topological adjacency
+  const vertMap = new Map<string, number>();
+  const unitVerts: [number, number, number][] = [];
+  const indices: number[] = [];
 
-  // 4 directional geological fracture cleavage planes
-  const planes: { nx: number; ny: number; nz: number; d: number }[] = [];
-  for (let k = 0; k < 4; k++) {
-    const a = rand() * Math.PI * 2;
-    const elev = 0.15 + rand() * 0.55;
+  for (let i = 0; i < rawPos.count; i++) {
+    const ux = rawPos.getX(i);
+    const uy = rawPos.getY(i);
+    const uz = rawPos.getZ(i);
+    const key = `${Math.round(ux * 100000)}_${Math.round(uy * 100000)}_${Math.round(uz * 100000)}`;
+    let idx = vertMap.get(key);
+    if (idx === undefined) {
+      idx = unitVerts.length;
+      vertMap.set(key, idx);
+      unitVerts.push([ux, uy, uz]);
+    }
+    indices.push(idx);
+  }
+  rawGeo.dispose();
+
+  const vCount = unitVerts.length;
+  const triCount = indices.length / 3;
+  const wPos = new Float32Array(vCount * 3);
+  const creviceFactors = new Float32Array(vCount);
+  const strataBands = new Float32Array(vCount);
+
+  const p1 = rand() * 12.0;
+  const p2 = rand() * 12.0;
+  const p3 = rand() * 12.0;
+  const p4 = rand() * 12.0;
+
+  // 9 crisp multi-angle tectonic fracture cleavage planes slicing angular cliff facets & blocky joints
+  const planes: { nx: number; ny: number; nz: number; d: number; strength: number }[] = [];
+  for (let k = 0; k < 9; k++) {
+    const a = (k / 9) * Math.PI * 2 + (rand() - 0.5) * 0.58;
+    const elev = -0.22 + rand() * 0.88;
     planes.push({
       nx: Math.cos(a) * Math.cos(elev),
       ny: Math.sin(elev),
       nz: Math.sin(a) * Math.cos(elev),
-      d: 0.72 + rand() * 0.24
+      d: 0.55 + rand() * 0.24,
+      strength: 0.82 + rand() * 0.14
     });
   }
 
-  for (let i = 0; i < pos.count; i++) {
-    let vx = pos.getX(i);
-    let vy = pos.getY(i);
-    let vz = pos.getZ(i);
+  const fract = (v: number) => v - Math.floor(v);
 
-    // Horizontal geological sedimentary/basalt strata ledges
-    const strataStep = Math.sin(vy * 8.5 + p1) * 0.065;
-    const ridge =
-      0.86 +
-      0.16 * Math.sin(vx * 2.8 + p1) * Math.cos(vz * 2.6 + p2) +
-      0.09 * Math.sin((vx + vz) * 4.5 + p3) +
-      strataStep;
+  for (let i = 0; i < vCount; i++) {
+    let [vx, vy, vz] = unitVerts[i];
 
-    vx *= ridge;
-    vy *= ridge;
-    vz *= ridge;
+    // Stepped horizontal sedimentary / columnar basalt strata terraces (flat shelf + sharp riser!)
+    const bedCoord =
+      vy * 4.6 +
+      0.32 * Math.sin(vx * 2.5 + vz * 2.2 + p1) +
+      0.16 * Math.cos(vx * 4.6 - vz * 4.1 + p2);
+    const bedF = fract(bedCoord);
+    const steppedShelf = (Math.floor(bedCoord) + smoothstep(0.58, 0.90, bedF) - bedCoord) * 0.115;
+    strataBands[i] = clamp(0.5 + 0.5 * Math.sin(bedCoord * 2.1 + p3), 0, 1);
 
-    // Flatten slightly along random angular mineral fracture planes
+    // 3-octave sharpened Ridged Multifractal crags & angular rock spines
+    const rOct1 = Math.pow(1.0 - Math.abs(Math.sin(vx * 2.5 + vz * 2.3 + vy * 1.4 + p1)), 1.55);
+    const rOct2 = Math.pow(1.0 - Math.abs(Math.cos(vx * 5.2 - vz * 4.8 + vy * 3.3 + p2)), 1.45);
+    const rOct3 = 1.0 - Math.abs(Math.sin((vx - vz) * 10.4 + vy * 8.6 + p4));
+
+    // Deep 3D carved vertical/diagonal jointing fissure cracks
+    const fissureA = Math.max(
+      0,
+      1.0 - Math.abs(Math.sin(vx * 3.4 - vz * 3.1 + vy * 1.1 + p2)) * 4.1
+    );
+    const fissureB = Math.max(
+      0,
+      1.0 - Math.abs(Math.sin(vy * 5.4 + (vx + vz) * 1.8 + p4)) * 4.5
+    );
+    const crevice = clamp(fissureA * fissureA * 0.95 + fissureB * fissureB * 0.78, 0, 1);
+    creviceFactors[i] = crevice;
+
+    const disp =
+      0.80 +
+      rOct1 * 0.21 +
+      rOct2 * 0.082 +
+      rOct3 * 0.026 -
+      crevice * 0.105;
+
+    vx = vx * disp + vx * steppedShelf * 0.55;
+    vy = vy * disp + steppedShelf * 0.75;
+    vz = vz * disp + vz * steppedShelf * 0.55;
+
+    // Sharp tectonic fracture cuts (tight 0.008 mineral chamfer keeps crisp angular rock ridges!)
     for (const pl of planes) {
       const proj = vx * pl.nx + vy * pl.ny + vz * pl.nz;
       if (proj > pl.d) {
-        const push = (proj - pl.d) * 0.78;
+        const over = proj - pl.d;
+        const crispCut = (over * over) / (over + 0.008);
+        const push = crispCut * pl.strength;
         vx -= pl.nx * push;
         vy -= pl.ny * push;
         vz -= pl.nz * push;
       }
     }
 
-    // Flatten top ledge subtly & ground bottom cleanly
-    if (vy > 0.62) vy = 0.62 + (vy - 0.62) * 0.32;
-    if (vy < -0.58) vy = -0.58 + (vy + 0.58) * 0.25;
+    // Terraced top ledge & stable grounded base
+    if (vy > 0.62) vy = 0.62 + (vy - 0.62) * 0.28;
+    if (vy < -0.58) vy = -0.58 + (vy + 0.58) * 0.22;
 
-    pos.setXYZ(i, vx * rx, vy * ry, vz * rz);
+    wPos[i * 3] = vx * rx;
+    wPos[i * 3 + 1] = vy * ry;
+    wPos[i * 3 + 2] = vz * rz;
   }
 
-  geo.computeVertexNormals();
+  // Build temporary welded normals + neighbor ring centroids to evaluate 3D ridge convexity & moss shelves
+  const weldedGeo = new THREE.BufferGeometry();
+  weldedGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+  weldedGeo.setIndex(indices);
+  weldedGeo.computeVertexNormals();
+  const wNorm = weldedGeo.attributes.normal;
 
-  // Compute crisp per-face/vertex colors: dark fractured basalt on steep planes, velvet moss on flat tops!
-  const norm = geo.attributes.normal;
-  const cols = new Float32Array(pos.count * 3);
-  const darkGranite = new THREE.Color('#424a54');
-  const lightGranite = new THREE.Color('#6b747e');
-  const velvetMoss = new THREE.Color('#4a723c');
-  const sunlitMoss = new THREE.Color('#658e49');
+  // Compute 1-ring neighbor average position for true 3D geometric ridge/cavity curvature!
+  const nbrSum = new Float32Array(vCount * 3);
+  const nbrDeg = new Uint16Array(vCount);
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indices[t * 3];
+    const i1 = indices[t * 3 + 1];
+    const i2 = indices[t * 3 + 2];
+    const pairs: [number, number][] = [
+      [i0, i1],
+      [i1, i2],
+      [i2, i0]
+    ];
+    for (const [a, b] of pairs) {
+      nbrSum[a * 3] += wPos[b * 3];
+      nbrSum[a * 3 + 1] += wPos[b * 3 + 1];
+      nbrSum[a * 3 + 2] += wPos[b * 3 + 2];
+      nbrDeg[a]++;
+      nbrSum[b * 3] += wPos[a * 3];
+      nbrSum[b * 3 + 1] += wPos[a * 3 + 1];
+      nbrSum[b * 3 + 2] += wPos[a * 3 + 2];
+      nbrDeg[b]++;
+    }
+  }
+
+  const curvature = new Float32Array(vCount); // >0 = sharp convex ridge edge, <0 = concave crevice/pocket
+  const mossAmounts = new Float32Array(vCount);
+  const avgScale = (rx + ry + rz) / 3.0;
+
+  for (let i = 0; i < vCount; i++) {
+    let px = wPos[i * 3];
+    let py = wPos[i * 3 + 1];
+    let pz = wPos[i * 3 + 2];
+    const nx = wNorm.getX(i);
+    const ny = wNorm.getY(i);
+    const nz = wNorm.getZ(i);
+
+    const deg = Math.max(1, nbrDeg[i]);
+    const dx = px - nbrSum[i * 3] / deg;
+    const dy = py - nbrSum[i * 3 + 1] / deg;
+    const dz = pz - nbrSum[i * 3 + 2] / deg;
+    // Signed Laplacian mean-curvature projection along outward normal
+    curvature[i] = clamp(((dx * nx + dy * ny + dz * nz) / Math.max(0.18, avgScale)) * 16.0, -1.0, 1.0);
+
+    // Physical 3D raised pillowy velvet cushion-moss caps on upward-facing ledges
+    if (mossStrength > 0.01 && ny > 0.50) {
+      const patchNoise =
+        0.5 +
+        0.34 * Math.sin(px * 3.1 - pz * 3.3 + p2) +
+        0.18 * Math.cos(px * 6.8 + pz * 5.9 + p3);
+      const slopeMask = smoothstep(0.52, 0.80, ny + (patchNoise - 0.5) * 0.20);
+      const heightMask = smoothstep(-ry * 0.24, ry * 0.20, py);
+      const mAmt = clamp(
+        slopeMask * heightMask * mossStrength * (1.0 - creviceFactors[i] * 0.75),
+        0,
+        1
+      );
+      mossAmounts[i] = mAmt;
+
+      if (mAmt > 0.06) {
+        const cushionLift = mAmt * (0.024 + 0.020 * patchNoise);
+        px += nx * cushionLift * 0.30;
+        py += cushionLift;
+        pz += nz * cushionLift * 0.30;
+        wPos[i * 3] = px;
+        wPos[i * 3 + 1] = py;
+        wPos[i * 3 + 2] = pz;
+      }
+    }
+  }
+  weldedGeo.dispose();
+
+  // 2) Compute per-vertex geological colors (calibrated for `tex.slateMap` ~0.5 mid-grey albedo!)
+  const vColors = new Float32Array(vCount * 3);
+  const darkSlateLayer = new THREE.Color('#6e7985');
+  const brightGraniteLayer = new THREE.Color('#b6c1cc');
+  const warmQuartzVein = new THREE.Color('#afa192');
+  const ridgeEdgeHighlight = new THREE.Color('#dce5ee');
+  const lichenPatchCol = new THREE.Color('#b2bfa4');
+  // Vibrant emerald-chartreuse moss multipliers so `slateMap * vertexColor` renders rich alpine moss!
+  const deepEmeraldMoss = new THREE.Color('#6ba64c');
+  const sunlitVelvetMoss = new THREE.Color('#b4e675');
   const tmp = new THREE.Color();
+  const mossCol = new THREE.Color();
 
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const ny = norm.getY(i);
+  for (let i = 0; i < vCount; i++) {
+    const px = wPos[i * 3];
+    const py = wPos[i * 3 + 1];
+    const pz = wPos[i * 3 + 2];
+    const ny = wNorm.getY(i);
+    const curv = curvature[i];
 
-    const mineralVar = clamp(0.5 + 0.5 * Math.sin(vx * 3.1 + vy * 5.2 + vz * 2.7), 0, 1);
-    tmp.copy(darkGranite).lerp(lightGranite, mineralVar * 0.65);
+    const band = strataBands[i];
+    const mineralGrain = 0.5 + 0.5 * Math.sin(px * 4.5 + py * 6.8 - pz * 4.1 + p1);
+    tmp.copy(darkSlateLayer).lerp(brightGraniteLayer, clamp(band * 0.68 + mineralGrain * 0.32, 0, 1));
+    tmp.lerp(
+      warmQuartzVein,
+      clamp(Math.sin(py * 4.2 + px * 2.1 + p4) * 0.5 + 0.5, 0, 1) * 0.28
+    );
 
-    // Velvet moss strictly carpeting upward-facing ledges (ny > 0.58)
-    if (mossStrength > 0.01 && ny > 0.52) {
-      const mossMask =
-        smoothstep(0.54, 0.84, ny) *
-        smoothstep(-ry * 0.2, ry * 0.3, vy) *
-        mossStrength;
-      const mossPatch = 0.5 + 0.5 * Math.sin(vx * 2.4 - vz * 2.9 + p2);
-      const mossCol = tmp.clone().copy(velvetMoss).lerp(sunlitMoss, mossPatch);
-      tmp.lerp(mossCol, clamp(mossMask, 0, 0.92));
+    // Crisp weathered mineral edge-wear highlight along sharp convex geological fracture ridges!
+    if (curv > 0.08 && mossAmounts[i] < 0.3) {
+      tmp.lerp(ridgeEdgeHighlight, clamp((curv - 0.08) * 0.68, 0, 0.55) * (1.0 - wetness * 0.35));
     }
 
-    // Dark grounded occlusion near base of boulder
-    const baseAO = smoothstep(-ry * 0.65, -ry * 0.1, vy);
-    tmp.multiplyScalar(lerp(0.62, 1.04, baseAO));
+    // Pale crustose alpine rock lichen flecks on dry sun-facing shoulders
+    const lichenNoise = Math.sin(px * 8.1 + pz * 8.6 + py * 5.4 + p3);
+    if (lichenNoise > 0.64 && wetness < 0.45 && ny > 0.04 && mossAmounts[i] < 0.22) {
+      tmp.lerp(lichenPatchCol, ((lichenNoise - 0.64) / 0.36) * 0.42 * (1.0 - wetness));
+    }
 
-    cols[i * 3] = tmp.r;
-    cols[i * 3 + 1] = tmp.g;
-    cols[i * 3 + 2] = tmp.b;
+    // Lush 2-tone velvet alpine cushion moss on horizontal shelves
+    const mAmt = mossAmounts[i];
+    if (mAmt > 0.01) {
+      const mVar = 0.5 + 0.5 * Math.sin(px * 3.5 - pz * 3.9 + p2);
+      mossCol.copy(deepEmeraldMoss).lerp(sunlitVelvetMoss, clamp(mVar * 0.7 + mAmt * 0.3, 0, 1));
+      tmp.lerp(mossCol, clamp(mAmt * 0.95, 0, 0.95));
+    }
+
+    // Natural wet cascade splash-zone darkening (without crushing rock to pitch black!)
+    if (wetness > 0.01) {
+      const splashHeightFade = 1.0 - smoothstep(-ry * 0.45, ry * 0.65, py) * 0.45;
+      const wetFactor = clamp(wetness * splashHeightFade * (1.0 - mAmt * 0.65), 0, 0.85);
+      tmp.multiplyScalar(1.0 - wetFactor * 0.26);
+    }
+
+    // High-contrast 3D fissure crevice + concave pocket + undercut + base ground contact AO!
+    const cavityOcc = curv < -0.05 ? clamp((-curv - 0.05) * 0.65, 0, 0.42) : 0.0;
+    const creviceAO = 1.0 - clamp(creviceFactors[i] * 0.58 + cavityOcc, 0, 0.68);
+    const undercutAO = ny < 0 ? 1.0 + ny * 0.32 : 1.0;
+    const baseAO = lerp(0.66, 1.06, smoothstep(-ry * 0.68, -ry * 0.08, py));
+    tmp.multiplyScalar(creviceAO * undercutAO * baseAO);
+
+    vColors[i * 3] = tmp.r;
+    vColors[i * 3 + 1] = tmp.g;
+    vColors[i * 3 + 2] = tmp.b;
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-  return geo;
+
+  // 3) Build 31-degree Crease-Angle Split-Normal Mesh:
+  //    Smoothly shades gently curved surfaces (<31 deg) while breaking normals razor-crisply
+  //    across tectonic fracture edges, stepped strata risers & carved fissure cracks (>=31 deg)!
+  const faceNormals = new Float32Array(triCount * 3);
+  const vertTris: number[][] = Array.from({ length: vCount }, () => []);
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indices[t * 3];
+    const i1 = indices[t * 3 + 1];
+    const i2 = indices[t * 3 + 2];
+    vertTris[i0].push(t);
+    vertTris[i1].push(t);
+    vertTris[i2].push(t);
+
+    const ax = wPos[i1 * 3] - wPos[i0 * 3];
+    const ay = wPos[i1 * 3 + 1] - wPos[i0 * 3 + 1];
+    const az = wPos[i1 * 3 + 2] - wPos[i0 * 3 + 2];
+    const bx = wPos[i2 * 3] - wPos[i0 * 3];
+    const by = wPos[i2 * 3 + 1] - wPos[i0 * 3 + 1];
+    const bz = wPos[i2 * 3 + 2] - wPos[i0 * 3 + 2];
+    // Area-weighted face normal (cross product without pre-normalizing weights larger faces naturally)
+    let cx = ay * bz - az * by;
+    let cy = az * bx - ax * bz;
+    let cz = ax * by - ay * bx;
+    const len = Math.hypot(cx, cy, cz) || 1e-8;
+    faceNormals[t * 3] = cx / len;
+    faceNormals[t * 3 + 1] = cy / len;
+    faceNormals[t * 3 + 2] = cz / len;
+  }
+
+  const CREASE_COS = Math.cos((31.0 * Math.PI) / 180.0); // ~0.857
+  const outVertCount = triCount * 3;
+  const outPos = new Float32Array(outVertCount * 3);
+  const outNorm = new Float32Array(outVertCount * 3);
+  const outUv = new Float32Array(outVertCount * 2);
+  const outCol = new Float32Array(outVertCount * 3);
+
+  for (let t = 0; t < triCount; t++) {
+    const fnx = faceNormals[t * 3];
+    const fny = faceNormals[t * 3 + 1];
+    const fnz = faceNormals[t * 3 + 2];
+
+    // Per-triangle box/triplanar dominant projection axis for crisp, distortion-free slate mineral UVs!
+    const anx = Math.abs(fnx);
+    const any = Math.abs(fny);
+    const anz = Math.abs(fnz);
+    const axis = anx >= any && anx >= anz ? 0 : any >= anz ? 1 : 2;
+
+    for (let k = 0; k < 3; k++) {
+      const vi = indices[t * 3 + k];
+      const outIdx = t * 3 + k;
+
+      const px = wPos[vi * 3];
+      const py = wPos[vi * 3 + 1];
+      const pz = wPos[vi * 3 + 2];
+      outPos[outIdx * 3] = px;
+      outPos[outIdx * 3 + 1] = py;
+      outPos[outIdx * 3 + 2] = pz;
+
+      // Average only neighbor triangles within the 31-deg geological crease threshold
+      // (moss pillows smooth across slightly wider 52-deg angle so moss caps look soft & organic!)
+      const localCreaseCos = mossAmounts[vi] > 0.42 ? 0.615 : CREASE_COS;
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      const adj = vertTris[vi];
+      for (let m = 0; m < adj.length; m++) {
+        const t2 = adj[m];
+        const n2x = faceNormals[t2 * 3];
+        const n2y = faceNormals[t2 * 3 + 1];
+        const n2z = faceNormals[t2 * 3 + 2];
+        if (fnx * n2x + fny * n2y + fnz * n2z >= localCreaseCos) {
+          sx += n2x;
+          sy += n2y;
+          sz += n2z;
+        }
+      }
+      const nLen = Math.hypot(sx, sy, sz) || 1.0;
+      outNorm[outIdx * 3] = sx / nLen;
+      outNorm[outIdx * 3 + 1] = sy / nLen;
+      outNorm[outIdx * 3 + 2] = sz / nLen;
+
+      // Exact world-meter box-projected UVs (zero stretching on vertical cliffs OR flat shelves!)
+      if (axis === 0) {
+        outUv[outIdx * 2] = pz * 0.85;
+        outUv[outIdx * 2 + 1] = py * 0.85;
+      } else if (axis === 1) {
+        outUv[outIdx * 2] = px * 0.85;
+        outUv[outIdx * 2 + 1] = pz * 0.85;
+      } else {
+        outUv[outIdx * 2] = px * 0.85;
+        outUv[outIdx * 2 + 1] = py * 0.85;
+      }
+
+      outCol[outIdx * 3] = vColors[vi * 3];
+      outCol[outIdx * 3 + 1] = vColors[vi * 3 + 1];
+      outCol[outIdx * 3 + 2] = vColors[vi * 3 + 2];
+    }
+  }
+
+  const outGeo = new THREE.BufferGeometry();
+  outGeo.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+  outGeo.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+  outGeo.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+  outGeo.setAttribute('color', new THREE.BufferAttribute(outCol, 3));
+  return outGeo;
 }
 
 /**
@@ -3291,10 +3561,11 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   const graniteRockMat = new THREE.MeshStandardMaterial({
     map: tex.slateMap,
     bumpMap: tex.slateBump,
-    bumpScale: 0.062,
+    bumpScale: 0.092,
+    color: '#ffffff',
     vertexColors: true,
-    roughness: 0.88,
-    metalness: 0.07
+    roughness: 0.86,
+    metalness: 0.06
   });
 
   const pineBarkMat = new THREE.MeshStandardMaterial({
@@ -3325,12 +3596,12 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   const wetSplashBasaltMat = new THREE.MeshStandardMaterial({
     map: tex.slateMap,
     bumpMap: tex.slateBump,
-    bumpScale: 0.068,
-    color: '#5a6672',
+    bumpScale: 0.098,
+    color: '#edf4fa',
     vertexColors: true,
-    roughness: 0.56,
-    metalness: 0.06,
-    envMapIntensity: 0.38
+    roughness: 0.50,
+    metalness: 0.08,
+    envMapIntensity: 0.42
   });
 
   const deadwoodBarkMat = new THREE.MeshStandardMaterial({
@@ -3878,35 +4149,101 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   const waterfallGroup = new THREE.Group();
   waterfallGroup.name = 'ThreeTierMossyWaterfall';
 
-  // Stratified mossy basalt cliff shelves rising +3.6m above NE ridge, precisely terraced for 3 clean waterfall lips!
-  const cliffShelfSpecs: [number, number, number, number, number, number, number, number][] = [
-    // [x, y, z, rx, ry, rz, rotY, moss]
-    // Upper headwater cliff wall, flanking canyon peaks (+3.6m) & center Tier-1 lip (top y ≈ 2.86, front z ≈ -13.15)
-    [16.55, 2.05, -14.3, 2.55, 1.15, 1.35, 0.08, 0.78],
-    [14.1, 2.15, -14.1, 2.2, 2.0, 2.1, 0.62, 0.92],
-    [19.1, 2.25, -14.0, 2.35, 2.05, 2.1, -0.42, 0.9],
-    [16.8, 2.9, -15.6, 3.1, 1.15, 1.5, 0.18, 0.94],
-    // Middle Tier-2 mossy catch-ledge (top y ≈ 1.50, front z ≈ -11.05) + cascade splitter rock + gorge flanks
-    [16.5, 0.86, -12.2, 2.45, 0.9, 1.35, 0.06, 0.68],
-    [16.5, 1.58, -11.35, 0.58, 0.42, 0.52, 0.48, 0.82],
-    [13.6, 1.45, -11.5, 1.75, 1.55, 1.75, 0.85, 0.9],
-    [19.4, 1.52, -11.4, 1.85, 1.62, 1.75, -0.7, 0.88],
-    // Lower Tier-3 broad plunge shelf (top y ≈ 0.50, front z ≈ -9.55) & plunge-cove boulders
-    [16.4, -0.1, -10.45, 2.4, 0.82, 1.05, 0.04, 0.52],
-    [13.9, 0.62, -9.8, 1.55, 1.12, 1.45, 1.15, 0.84],
-    [18.9, 0.68, -9.7, 1.65, 1.2, 1.5, -0.95, 0.82],
-    [19.6, 0.18, -7.8, 1.35, 0.84, 1.3, 0.45, 0.84]
+  // High-resolution (detail = 4 -> 5,120 creased geological tris!) angular stratified cliff shelves & crags
+  // rising +3.6m above NE ridge, terraced for 3 waterfall lips + 22 interlocking tabular canyon slabs & talus blocks!
+  const cliffShelfSpecs: [number, number, number, number, number, number, number, number, number][] = [
+    // [x, y, z, rx, ry, rz, rotY, moss, wetness]
+    // Upper headwater cliff wall, craggy canyon peaks (+3.6m) & center Tier-1 lip (top y ≈ 2.86, front z ≈ -13.15)
+    [16.55, 2.05, -14.3, 2.55, 1.15, 1.35, 0.08, 0.72, 0.72],
+    [14.05, 2.18, -14.15, 2.35, 2.10, 1.78, 0.58, 0.90, 0.22],
+    [19.15, 2.26, -14.05, 2.45, 2.15, 1.82, -0.44, 0.88, 0.22],
+    [16.8, 2.92, -15.6, 3.15, 1.18, 1.48, 0.18, 0.92, 0.16],
+    // Middle Tier-2 mossy catch-ledge (top y ≈ 1.50, front z ≈ -11.05) + cascade splitter crag + tabular gorge flanks
+    [16.5, 0.86, -12.2, 2.45, 0.9, 1.35, 0.06, 0.62, 0.78],
+    [16.5, 1.58, -11.35, 0.66, 0.44, 0.52, 0.52, 0.82, 0.72],
+    [13.55, 1.42, -11.55, 1.96, 1.48, 1.42, 0.82, 0.88, 0.28],
+    [19.45, 1.50, -11.45, 2.04, 1.56, 1.46, -0.68, 0.86, 0.28],
+    // Lower Tier-3 broad plunge shelf (top y ≈ 0.50, front z ≈ -9.55) & angular plunge-cove boulders
+    [16.4, -0.1, -10.45, 2.4, 0.82, 1.05, 0.04, 0.48, 0.88],
+    [13.85, 0.58, -9.85, 1.78, 1.02, 1.28, 1.12, 0.82, 0.42],
+    [18.95, 0.64, -9.75, 1.84, 1.10, 1.32, -0.92, 0.80, 0.42],
+    [19.65, 0.16, -7.82, 1.52, 0.76, 1.14, 0.48, 0.82, 0.36]
   ];
-  cliffShelfSpecs.forEach(([cx, cy, cz, rx, ry, rz, rotY, moss], i) => {
+  cliffShelfSpecs.forEach(([cx, cy, cz, rx, ry, rz, rotY, moss, wetness], i) => {
     const shelf = new THREE.Mesh(
-      createStratifiedRockGeometry(rx, ry, rz, 6200 + i * 29, moss),
-      wetSplashBasaltMat
+      createStratifiedRockGeometry(rx, ry, rz, 6200 + i * 29, moss, 4, wetness),
+      wetness > 0.45 ? wetSplashBasaltMat : graniteRockMat
     );
     shelf.position.set(cx, cy, cz);
     shelf.rotation.y = rotY;
     shelf.castShadow = true;
     shelf.receiveShadow = true;
     waterfallGroup.add(shelf);
+  });
+
+  // 24 Interlocking Angular Tabular Gorge Slabs, Columnar Crags & Jagged Plunge-Cove Talus Scree Stones!
+  const gorgeOutcropSpecs: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ][] = [
+    // [x, y, z, rx, ry, rz, rotX, rotY, rotZ, moss, wetness]
+    // Tier-1 West & East notched stone chute shoulders framing the top cascade crest
+    [15.18, 2.44, -13.38, 0.96, 0.64, 0.72, 0.10, 0.46, -0.14, 0.82, 0.62],
+    [17.92, 2.46, -13.34, 1.00, 0.66, 0.74, 0.08, -0.54, 0.14, 0.80, 0.62],
+    [12.95, 1.88, -13.05, 1.52, 1.68, 1.12, -0.08, 1.08, 0.12, 0.90, 0.14],
+    [20.08, 1.98, -12.95, 1.58, 1.74, 1.16, -0.07, -0.92, -0.12, 0.88, 0.14],
+    // Tier-2 West & East stepped cantilevered basalt slabs & tilted canyon ribs
+    [14.68, 1.38, -11.40, 1.14, 0.58, 0.78, 0.12, 0.64, -0.15, 0.76, 0.68],
+    [18.24, 1.36, -11.36, 1.16, 0.60, 0.80, 0.11, -0.72, 0.15, 0.74, 0.68],
+    [12.78, 1.06, -10.85, 1.44, 0.92, 1.04, 0.06, 0.36, -0.10, 0.88, 0.18],
+    [20.14, 1.12, -10.75, 1.48, 0.98, 1.08, 0.07, -0.44, 0.10, 0.86, 0.18],
+    // Tier-3 lower chute cheek slabs & stepped rock benches beside main plunge curtain
+    [14.72, 0.34, -9.54, 1.04, 0.48, 0.74, 0.08, 0.88, -0.12, 0.66, 0.80],
+    [18.08, 0.36, -9.50, 1.08, 0.50, 0.76, 0.07, -0.82, 0.12, 0.64, 0.80],
+    [13.10, 0.36, -8.86, 1.32, 0.68, 0.92, -0.06, 1.38, 0.09, 0.84, 0.32],
+    [19.74, 0.42, -8.78, 1.36, 0.72, 0.96, -0.07, -1.24, -0.09, 0.82, 0.32],
+    // Angular Talus Scree Slabs & Fractured River Boulders framing the Plunge Cove shoreline
+    [14.34, -0.14, -8.46, 0.78, 0.34, 0.52, 0.16, 0.52, -0.14, 0.46, 0.88],
+    [13.64, -0.08, -7.94, 0.92, 0.40, 0.58, -0.12, 1.22, 0.14, 0.64, 0.70],
+    [12.84, -0.05, -7.68, 0.74, 0.34, 0.48, 0.08, 2.02, -0.10, 0.76, 0.48],
+    [14.02, -0.22, -7.42, 0.52, 0.24, 0.36, 0.18, 0.86, 0.14, 0.32, 0.86],
+    [18.44, -0.14, -8.40, 0.82, 0.36, 0.54, 0.14, -0.58, 0.14, 0.44, 0.88],
+    [19.06, -0.06, -7.86, 0.94, 0.42, 0.62, -0.10, -1.32, -0.12, 0.62, 0.68],
+    [18.68, -0.21, -7.36, 0.56, 0.25, 0.38, -0.15, -0.94, -0.13, 0.30, 0.86],
+    [14.96, -0.26, -8.10, 0.54, 0.22, 0.36, 0.18, 0.92, 0.16, 0.20, 0.94],
+    [17.84, -0.25, -8.04, 0.56, 0.24, 0.38, -0.14, -1.08, -0.15, 0.18, 0.94],
+    [15.88, 1.38, -11.24, 0.44, 0.24, 0.32, 0.14, 0.74, -0.12, 0.54, 0.84],
+    [17.08, 1.36, -11.22, 0.42, 0.23, 0.31, -0.10, -0.66, 0.14, 0.52, 0.84],
+    [16.46, 2.74, -13.28, 0.46, 0.22, 0.32, 0.10, 0.32, 0.08, 0.64, 0.82]
+  ];
+  gorgeOutcropSpecs.forEach(([ox, oy, oz, rx, ry, rz, rotX, rotY, rotZ, moss, wetness], idx) => {
+    const isLargeFlank = Math.max(rx, ry, rz) >= 0.75;
+    const rockMesh = new THREE.Mesh(
+      createStratifiedRockGeometry(
+        rx,
+        ry,
+        rz,
+        6450 + idx * 37,
+        moss,
+        isLargeFlank ? 4 : 3,
+        wetness
+      ),
+      wetness > 0.52 ? wetSplashBasaltMat : graniteRockMat
+    );
+    rockMesh.position.set(ox, oy, oz);
+    rockMesh.rotation.set(rotX, rotY, rotZ);
+    rockMesh.castShadow = true;
+    rockMesh.receiveShadow = true;
+    waterfallGroup.add(rockMesh);
   });
 
   // Multi-Octave Hydrodynamic GLSL Waterfall Materials (core sheet + outer spray veil + silver side rivulets)
@@ -6419,7 +6756,7 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
   grassInst.layers.set(LAYER_NO_REFLECT);
   floraGroup.add(grassInst);
 
-  // B) 266 Alpha-Cutout Pinnate Forest Fern Fronds (38 lush rosettes swaying in GPU wind!)
+  // B) 322 Alpha-Cutout Pinnate Forest Fern Fronds (38 woodland rosettes + 8 elevated waterfall rock-crevice rosettes!)
   const fernGeo = createAlphaFernFrondGeometry();
   const fernCenters: [number, number][] = [
     [-12.6, -9.6], [-15.2, -10.2], [-17.8, -11.4], [-9.4, -10.4], [-6.2, -10.8], [-3.2, -10.2],
@@ -6435,8 +6772,20 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
     // East cove & rocky outcrop
     [12.1, 3.9], [12.2, 1.1], [19.2, 3.5], [19.5, 1.6]
   ];
+  // Elevated mossy rock-pocket fern rosettes sprouting directly from the sculpted waterfall cliff shelves!
+  const elevatedCliffFerns: [number, number, number, number][] = [
+    // [x, y, z, scaleMul]
+    [14.55, 2.86, -13.55, 0.76],
+    [18.55, 2.92, -13.45, 0.78],
+    [13.85, 2.38, -12.05, 0.82],
+    [19.15, 2.44, -11.95, 0.82],
+    [14.45, 1.78, -11.15, 0.74],
+    [18.52, 1.80, -11.10, 0.74],
+    [13.88, 1.32, -9.55, 0.78],
+    [18.92, 1.38, -9.45, 0.78]
+  ];
   const frondsPerCluster = 7;
-  const totalFerns = fernCenters.length * frondsPerCluster; // 266 fronds!
+  const totalFerns = (fernCenters.length + elevatedCliffFerns.length) * frondsPerCluster;
   const fernsInst = new THREE.InstancedMesh(fernGeo, fernMat, totalFerns);
   fernsInst.castShadow = false;
   fernsInst.receiveShadow = true;
@@ -6456,6 +6805,22 @@ export function buildNatureWorld(ctx: ExteriorWorldContext): ExteriorWorldHandle
       fernsInst.setMatrixAt(fIdx, dummy.matrix);
       const gTint = 0.8 + rFlora() * 0.34;
       fernCol.setRGB(gTint * 0.86, gTint, gTint * 0.78);
+      fernsInst.setColorAt(fIdx, fernCol);
+      fIdx++;
+    }
+  }
+  for (const [fx, fy, fz, scMul] of elevatedCliffFerns) {
+    const baseRot = rFlora() * Math.PI * 2;
+    for (let k = 0; k < frondsPerCluster; k++) {
+      const ang = baseRot + (k / frondsPerCluster) * Math.PI * 2 + (rFlora() - 0.5) * 0.35;
+      const sc = (0.76 + rFlora() * 0.48) * scMul;
+      dummy.position.set(fx, fy, fz);
+      dummy.rotation.set(-0.12 + rFlora() * 0.18, ang, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      fernsInst.setMatrixAt(fIdx, dummy.matrix);
+      const gTint = 0.82 + rFlora() * 0.32;
+      fernCol.setRGB(gTint * 0.84, gTint, gTint * 0.76);
       fernsInst.setColorAt(fIdx, fernCol);
       fIdx++;
     }

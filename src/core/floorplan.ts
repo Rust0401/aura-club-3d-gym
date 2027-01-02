@@ -26,10 +26,10 @@ export const LAYOUT = {
   autoDoor: { x: -6.5, z: 5.2, width: 2.6 },
   turnstile: { x: -6.5, z: 3.05, rotY: 0 },
   receptionDesk: { x: -4.2, z: 2.85, rotY: 0 },
-  proteinCooler: { x: -4.2, z: 0.85, rotY: 0 },
-  lockerWall: { x: -9.38, z: 2.55, rotY: Math.PI / 2 },
-  waterStation: { x: -9.45, z: -0.45, rotY: Math.PI / 2 },
-  inBody: { x: -8.9, z: -2.05, rotY: Math.PI / 2 },
+  proteinCooler: { x: -9.42, z: -1.1, rotY: Math.PI / 2 },
+  lockerWall: { x: -9.38, z: 2.95, rotY: Math.PI / 2 },
+  waterStation: { x: -9.45, z: 0.24, rotY: Math.PI / 2 },
+  inBody: { x: -8.92, z: -2.4, rotY: Math.PI / 2 },
   exteriorSign: { x: -2.55, z: 6.85, rotY: 0 },
 
   // Cardio Deck (South Glass Curtain Wall, facing +Z looking out)

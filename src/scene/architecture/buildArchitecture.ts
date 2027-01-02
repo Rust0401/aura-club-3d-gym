@@ -369,41 +369,170 @@ function createArchitecturalPlanter(
     branchTips.push(new THREE.Vector3(...subTip));
   }
 
-  // Architectural faceted Mediterranean olive foliage canopies (denser organic clusters)
-  const leafGeo = new THREE.IcosahedronGeometry(1, 0);
-  branchTips.forEach((tip, idx) => {
-    const clusterCount = 4;
-    for (let c = 0; c < clusterCount; c++) {
-      const mat = (idx + c) % 2 === 0 ? materials.foliageDark : materials.foliageLight;
-      const puff = new THREE.Mesh(leafGeo, mat);
-      const rx = 0.14 + rand() * 0.11;
-      const ry = 0.09 + rand() * 0.06;
-      const rz = 0.14 + rand() * 0.11;
-      puff.scale.set(rx, ry, rz);
-      puff.position.set(
-        tip.x + (rand() - 0.5) * 0.28,
-        tip.y + (c === 0 ? 0.03 : 0.08 + (rand() - 0.3) * 0.14),
-        tip.z + (rand() - 0.5) * 0.28
+  // Botanical alpha-cutout Mediterranean silvery-sage olive foliage sprigs (replaces low-poly icosahedron balls!)
+  const oliveLeafMat = (() => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const octx = c.getContext('2d')!;
+    octx.clearRect(0, 0, 512, 512);
+
+    // Slender woody olive twig + branching lateral petioles
+    octx.strokeStyle = '#5a4a3a';
+    octx.lineCap = 'round';
+    octx.lineWidth = 6;
+    octx.beginPath();
+    octx.moveTo(256, 496);
+    octx.quadraticCurveTo(246, 280, 258, 38);
+    octx.stroke();
+
+    const subStems: [number, number, number, number][] = [
+      [254, 410, 126, 315],
+      [254, 392, 388, 302],
+      [252, 305, 98, 202],
+      [253, 290, 412, 192],
+      [254, 198, 138, 102],
+      [256, 185, 376, 94],
+      [257, 112, 195, 42],
+      [257, 108, 318, 40]
+    ];
+    octx.lineWidth = 3.5;
+    for (const [x0, y0, x1, y1] of subStems) {
+      octx.beginPath();
+      octx.moveTo(x0, y0);
+      octx.lineTo(x1, y1);
+      octx.stroke();
+    }
+
+    // Lanceolate Mediterranean olive leaves (silvery-sage & deep olive-emerald with crisp midribs)
+    const drawOliveLeaf = (lx: number, ly: number, ang: number, len: number, wid: number, tone: number) => {
+      octx.save();
+      octx.translate(lx, ly);
+      octx.rotate(ang);
+      const r = Math.round(74 + tone * 58);
+      const gr = Math.round(104 + tone * 64);
+      const b = Math.round(72 + tone * 52);
+      octx.fillStyle = `rgb(${r},${gr},${b})`;
+      octx.beginPath();
+      octx.moveTo(0, 0);
+      octx.bezierCurveTo(-wid, -len * 0.30, -wid * 0.85, -len * 0.74, 0, -len);
+      octx.bezierCurveTo(wid * 0.85, -len * 0.74, wid, -len * 0.30, 0, 0);
+      octx.closePath();
+      octx.fill();
+
+      octx.strokeStyle = `rgba(${Math.min(255, r + 42)},${Math.min(255, gr + 44)},${Math.min(255, b + 36)},0.75)`;
+      octx.lineWidth = 1.6;
+      octx.beginPath();
+      octx.moveTo(0, -3);
+      octx.lineTo(0, -len * 0.86);
+      octx.stroke();
+      octx.restore();
+    };
+
+    let ls = 44179;
+    const lrand = () => {
+      ls = (ls * 16807) % 2147483647;
+      return (ls - 1) / 2147483646;
+    };
+
+    for (let i = 0; i < 88; i++) {
+      const st = subStems[i % subStems.length];
+      const f = 0.18 + lrand() * 0.86;
+      const px = st[0] + (st[2] - st[0]) * f + (lrand() - 0.5) * 34;
+      const py = st[1] + (st[3] - st[1]) * f + (lrand() - 0.5) * 30;
+      const ang = Math.atan2(st[2] - st[0], st[1] - st[3]) + (lrand() - 0.5) * 1.15;
+      drawOliveLeaf(px, py, ang, 46 + lrand() * 34, 10 + lrand() * 6, lrand());
+    }
+    for (let i = 0; i < 18; i++) {
+      drawOliveLeaf(
+        256 + (lrand() - 0.5) * 64,
+        74 + (lrand() - 0.5) * 44,
+        (lrand() - 0.5) * 1.4,
+        48 + lrand() * 28,
+        10 + lrand() * 5,
+        0.35 + lrand() * 0.65
       );
-      puff.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return new THREE.MeshStandardMaterial({
+      map: tex,
+      alphaTest: 0.42,
+      roughness: 0.68,
+      metalness: 0.02,
+      side: THREE.DoubleSide
+    });
+  })();
+
+  // Volumetric 3-plane crossed sprig cluster geometry so foliage looks lush from every angle
+  const sprigClusterGeo = (() => {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const yaw = (k * Math.PI * 2) / 3;
+      const tilt = k === 1 ? 0.28 : -0.24;
+      const cY = Math.cos(yaw);
+      const sY = Math.sin(yaw);
+      const cT = Math.cos(tilt);
+      const sT = Math.sin(tilt);
+      const base = positions.length / 3;
+      const hw = 0.26;
+      const hh = 0.52;
+      const pts: [number, number, number, number, number][] = [
+        [-hw, -0.06, -0.02, 0, 0],
+        [hw, -0.06, -0.02, 1, 0],
+        [-hw * 1.05, hh * 0.5, 0.04, 0, 0.5],
+        [hw * 1.05, hh * 0.5, 0.04, 1, 0.5],
+        [-hw * 0.9, hh, -0.01, 0, 1],
+        [hw * 0.9, hh, -0.01, 1, 1]
+      ];
+      for (const [lx, ly, lz, u, v] of pts) {
+        const ty = ly * cT - lz * sT;
+        const tz = ly * sT + lz * cT;
+        positions.push(lx * cY + tz * sY, ty, -lx * sY + tz * cY);
+        uvs.push(u, v);
+      }
+      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      indices.push(base + 2, base + 3, base + 4, base + 3, base + 5, base + 4);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  })();
+
+  branchTips.forEach((tip) => {
+    const clusterCount = 5;
+    for (let c = 0; c < clusterCount; c++) {
+      const puff = new THREE.Mesh(sprigClusterGeo, oliveLeafMat);
+      const sc = 0.68 + rand() * 0.36;
+      puff.scale.set(sc, sc * (0.85 + rand() * 0.25), sc);
+      puff.position.set(
+        tip.x + (rand() - 0.5) * 0.26,
+        tip.y - 0.14 + (rand() - 0.3) * 0.16,
+        tip.z + (rand() - 0.5) * 0.26
+      );
+      puff.rotation.set((rand() - 0.5) * 0.55, rand() * Math.PI * 2, (rand() - 0.5) * 0.55);
       g.add(puff);
     }
   });
 
-  // Low ornamental boxwood & groundcover shrubs hugging the pebbles
-  const shrubCount = 6;
+  // Low botanical rosemary / olive groundcover sprigs hugging the volcanic pebbles
+  const shrubCount = 7;
   for (let i = 0; i < shrubCount; i++) {
     const ang = (i / shrubCount) * Math.PI * 2 + rand() * 0.4;
-    const distX = (w * 0.26) * (0.65 + rand() * 0.35);
-    const distZ = (d * 0.26) * (0.65 + rand() * 0.35);
-    const shrub = new THREE.Mesh(
-      leafGeo,
-      i % 2 === 0 ? materials.foliageDark : materials.foliageLight
-    );
-    const r = 0.13 + rand() * 0.07;
-    shrub.scale.set(r * 1.25, r * 0.78, r * 1.15);
-    shrub.position.set(Math.cos(ang) * distX, baseY + r * 0.55, Math.sin(ang) * distZ);
-    shrub.rotation.y = rand() * Math.PI;
+    const distX = (w * 0.27) * (0.62 + rand() * 0.36);
+    const distZ = (d * 0.27) * (0.62 + rand() * 0.36);
+    const shrub = new THREE.Mesh(sprigClusterGeo, oliveLeafMat);
+    const sc = 0.42 + rand() * 0.16;
+    shrub.scale.set(sc * 1.15, sc * 0.72, sc * 1.15);
+    shrub.position.set(Math.cos(ang) * distX, baseY + 0.01, Math.sin(ang) * distZ);
+    shrub.rotation.set((rand() - 0.5) * 0.35, rand() * Math.PI * 2, (rand() - 0.5) * 0.35);
     g.add(shrub);
   }
 
@@ -948,8 +1077,8 @@ export function buildArchitecture(ctx: SceneContext): { ceilingGroup: THREE.Grou
   // Vertical Walnut Slat Accent Panels on West Wall (InstancedMesh)
   const westSlatZones: { zMin: number; zMax: number; yMin: number; yMax: number }[] = [
     { zMin: -6.58, zMax: -3.12, yMin: 0.16, yMax: 4.28 }, // Free Weights feature
-    { zMin: -2.64, zMax: -1.46, yMin: 0.16, yMax: 4.28 }, // InBody architectural backdrop
-    { zMin: -1.04, zMax: 4.7, yMin: 2.52, yMax: 4.28 } // Upper louver header above water & lockers
+    { zMin: -2.96, zMax: -1.84, yMin: 0.16, yMax: 4.28 }, // InBody architectural backdrop
+    { zMin: -1.68, zMax: 4.84, yMin: 2.52, yMax: 4.28 } // Continuous upper louver header above built-in cooler, water & lockers
   ];
 
   const westSlatEntries: { z: number; y: number; h: number }[] = [];
@@ -986,23 +1115,23 @@ export function buildArchitecture(ctx: SceneContext): { ceilingGroup: THREE.Grou
   westSlatsMesh.receiveShadow = true;
   shellGroup.add(westSlatsMesh);
 
-  // Horizontal obsidian shelf & warm under-glow strip beneath upper West slat header
+  // Horizontal obsidian shelf & warm under-glow strip beneath upper West slat header (crowns cooler + water + lockers)
   const westHeaderTrim = new THREE.Mesh(
-    createBeveledBox(0.08, 0.042, 5.84, 0.006, 0.004),
+    createBeveledBox(0.08, 0.042, 6.62, 0.006, 0.004),
     materials.obsidianSteel
   );
-  westHeaderTrim.position.set(interiorMinX + 0.042, 2.5, 1.83);
+  westHeaderTrim.position.set(interiorMinX + 0.042, 2.5, 1.58);
   shellGroup.add(westHeaderTrim);
 
   const westHeaderLed = new THREE.Mesh(
-    createBeveledBox(0.028, 0.018, 5.76, 0.003, 0.002),
+    createBeveledBox(0.028, 0.018, 6.54, 0.003, 0.002),
     materials.ledWarm
   );
-  westHeaderLed.position.set(interiorMinX + 0.056, 2.474, 1.83);
+  westHeaderLed.position.set(interiorMinX + 0.056, 2.474, 1.58);
   shellGroup.add(westHeaderLed);
 
-  // Recessed vertical warm architectural LED grazing strips along West wall
-  const westGrazeZs = [-6.66, -3.04, -1.39, 0.42, 4.76];
+  // Recessed vertical warm architectural LED grazing strips along West wall framing every built-in bay
+  const westGrazeZs = [-6.66, -3.04, -1.74, -0.48, 0.98, 4.88];
   const grazeChannelGeo = createBeveledBox(0.036, 4.16, 0.044, 0.004, 0.003);
   const grazeStripGeo = createBeveledBox(0.018, 4.12, 0.02, 0.003, 0.002);
   for (const gz of westGrazeZs) {

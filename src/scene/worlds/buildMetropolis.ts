@@ -648,17 +648,23 @@ interface InteriorMappingShaderOptions {
   topFloor: number;
   hasCrownPenthouse?: boolean;
   roomDepth?: number;
+  typology?: 'office' | 'residential' | 'gallery_studio' | 'boutique_loft';
   palette: 'obsidian' | 'bronze' | 'steel';
 }
 
 /**
- * Injects true 3D Ray-Marched Interior Mapping (world-space ray-box intersection) into a
- * skyscraper MeshStandardMaterial via `onBeforeCompile`.
- * - Subdivides space into 3D room cells (`vec3(bayW * 2.0, 3.6, bayW * 2.0)`) aligned 1:1 to `PODIUM_H = 4.38m` story lines.
- * - Intersects the view ray `normalize(vImWorldPos - cameraPosition)` with 3D interior room ceilings,
- *   back walls, side partition walls, floors (`roomDepth ≈ 3.4m`), and a mid-room 3D furniture/monitor plane.
- * - Layers crisp exterior curtain-glass Fresnel reflections + diagonal sky/city specular sheen over unlit & lit bays,
- *   and modulates interior illumination cleanly via `emissive` (`emissiveIntensity`) across midnight, dusk & morning.
+ * Injects true 3D Ray-Marched Open-Plan Architectural Interior Mapping into a skyscraper
+ * MeshStandardMaterial via `onBeforeCompile` (v4.1 — Whole-Floor / Multi-Bay Logical Interiors):
+ * - Eliminates isolated 2.9m boxed-in cubicles by ray-marching continuous 4-to-8 bay open-plan suites
+ *   (`~5.8m–11.6m` wide) aligned 1:1 to `bayW` mullions and `PODIUM_H = 4.38m` story lines.
+ * - Analytically intersects 3D setback interior structural perimeter columns (`z ≈ 0.88m` behind glass),
+ *   multi-bay receding ceiling luminaire grids, floors, occasional structural suite partitions, and a
+ *   deep central illuminated building elevator/corridor core (`4.3m–4.9m` deep).
+ * - Models coherent floor/wing occupancy (active floors, late-night task-lit suites, and after-hours
+ *   standby floors where dark foreground columns & desks silhouette against the softly glowing deep core)
+ *   plus typology-accurate multi-plane furniture (2-row open office workstations + dual monitors +
+ *   boardroom displays; residential living salons + pendant lamps + translucent pleated sheer drapery;
+ *   gallery track-lit art ateliers; and timber-ribbed boutique creative lofts).
  */
 function attachInteriorMappingShader(
   mat: THREE.MeshStandardMaterial,
@@ -669,22 +675,32 @@ function attachInteriorMappingShader(
   const spandrelHex =
     opts.palette === 'bronze' ? '#27201c' : opts.palette === 'steel' ? '#1d2432' : '#161b26';
   const glassHex =
-    opts.palette === 'bronze' ? '#1c222d' : opts.palette === 'steel' ? '#162336' : '#121c2c';
+    opts.palette === 'bronze' ? '#1a202b' : opts.palette === 'steel' ? '#152234' : '#111a29';
+
+  const typologyId =
+    opts.typology === 'residential'
+      ? 1.0
+      : opts.typology === 'gallery_studio'
+        ? 2.0
+        : opts.typology === 'boutique_loft'
+          ? 3.0
+          : 0.0;
 
   const frameColor = new THREE.Color(frameHex);
   const spandrelColor = new THREE.Color(spandrelHex);
   const glassTint = new THREE.Color(glassHex);
 
   mat.customProgramCacheKey = () =>
-    `metropolis-interior-map-v4-${opts.seed}-${opts.palette}`;
+    `metropolis-interior-map-v4_1-${opts.seed}-${opts.palette}-${typologyId}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uImSeed = { value: opts.seed * 0.0137 };
     shader.uniforms.uImWarmBias = { value: opts.warmBias };
     shader.uniforms.uImBayW = { value: opts.bayW };
-    shader.uniforms.uImRoomDepth = { value: opts.roomDepth ?? 3.4 };
+    shader.uniforms.uImRoomDepth = { value: opts.roomDepth ?? 4.6 };
     shader.uniforms.uImTopFloor = { value: opts.topFloor };
     shader.uniforms.uImCrownPenthouse = { value: opts.hasCrownPenthouse ? 1.0 : 0.0 };
+    shader.uniforms.uImTypology = { value: typologyId };
     shader.uniforms.uImFrameColor = { value: frameColor };
     shader.uniforms.uImSpandrelColor = { value: spandrelColor };
     shader.uniforms.uImGlassTint = { value: glassTint };
@@ -718,6 +734,7 @@ function attachInteriorMappingShader(
         uniform float uImRoomDepth;
         uniform float uImTopFloor;
         uniform float uImCrownPenthouse;
+        uniform float uImTypology;
         uniform vec3 uImFrameColor;
         uniform vec3 uImSpandrelColor;
         uniform vec3 uImGlassTint;
@@ -763,9 +780,13 @@ function attachInteriorMappingShader(
           vec3 faceT = vec3( -faceN.z, 0.0, faceN.x );
           vec3 faceU = vec3( 0.0, 1.0, 0.0 );
 
-          // Subdivide space into 3D room cells: cellSize = vec3(bayW * 2.0, 3.6, bayW * 2.0)
-          // aligned to PODIUM_H = 4.38m story lines (plus double-height crown penthouse on Tower 1)
-          float roomW = uImBayW * 2.0;
+          float isOffice = ( uImTypology < 0.5 ) ? 1.0 : 0.0;
+          float isRes = ( uImTypology >= 0.5 && uImTypology < 1.5 ) ? 1.0 : 0.0;
+          float isStudio = ( uImTypology >= 1.5 && uImTypology < 2.5 ) ? 1.0 : 0.0;
+          float isLoft = ( uImTypology >= 2.5 ) ? 1.0 : 0.0;
+          float isCommercial = max( isOffice, isStudio );
+
+          // Story coordinate aligned 1:1 to PODIUM_H = 4.38m (plus double-height crown penthouse on Tower 1)
           float isCrownLvl = ( uImCrownPenthouse > 0.5 && P.y > 31.45 ) ? 1.0 : 0.0;
           float storyCoord = ( isCrownLvl > 0.5 )
             ? ( 8.0 + clamp( ( P.y - 31.58 ) / 4.42, 0.0, 0.999 ) )
@@ -773,62 +794,103 @@ function attachInteriorMappingShader(
           float storyIdx = floor( storyCoord );
           float v0 = fract( storyCoord );
 
+          // Curtain-wall mullion & spandrel slab framing aligned 1:1 to uImBayW (~1.46m)
           float coordT = dot( P, faceT );
-          float u0 = fract( coordT / roomW );
+          float bayCoord = coordT / uImBayW;
+          float bayIdx = floor( bayCoord );
+          float bayU = fract( bayCoord );
 
-          // Spandrel bands & secondary vertical mullion frames
-          float isSpandrel = ( v0 < 0.115 || v0 > 0.885 ) ? 1.0 : 0.0;
-          float dripLine = ( abs( v0 - 0.115 ) < 0.011 || abs( v0 - 0.885 ) < 0.011 ) ? 1.0 : 0.0;
-          float isMullion = ( u0 < 0.026 || u0 > 0.974 || abs( u0 - 0.5 ) < 0.017 ) ? 1.0 : 0.0;
+          float isSpandrel = ( v0 < 0.112 || v0 > 0.888 ) ? 1.0 : 0.0;
+          float dripLine = ( abs( v0 - 0.112 ) < 0.010 || abs( v0 - 0.888 ) < 0.010 ) ? 1.0 : 0.0;
+          float isMullion = ( bayU < 0.036 || bayU > 0.964 ) ? 1.0 : 0.0;
 
           if ( isSpandrel > 0.5 || isMullion > 0.5 ) {
             vec3 metalCol = ( isSpandrel > 0.5 ) ? uImSpandrelColor : uImFrameColor;
-            metalCol += vec3( 0.055, 0.062, 0.075 ) * dripLine;
+            metalCol += vec3( 0.052, 0.058, 0.070 ) * dripLine;
             outAlbedo = metalCol;
             outEmissive = vec3( 0.0 );
-            outRoughness = 0.42;
-            outMetalness = 0.78;
+            outRoughness = 0.40;
+            outMetalness = 0.80;
             return;
           }
 
-          // 3D world-space room cell ID (corner rooms share identical 3D cell across perpendicular faces)
-          vec3 cell3 = vec3(
-            floor( ( P.x + faceIn.x * ( uImBayW * 0.95 ) ) / roomW ),
-            storyIdx,
-            floor( ( P.z + faceIn.z * ( uImBayW * 0.95 ) ) / roomW )
-          );
-          vec3 suiteCell = vec3( floor( cell3.x * 0.5 ), storyIdx, floor( cell3.z * 0.5 ) );
-
-          vec3 hRoom = imHash33( cell3 + vec3( uImSeed, uImSeed * 1.7, uImSeed * 2.3 ) );
-          vec3 hSuite = imHash33( suiteCell + vec3( uImSeed * 2.9, uImSeed * 1.3, uImSeed * 0.7 ) );
-          float floorRand = imHash13( vec3( storyIdx, uImSeed * 3.1, 7.13 ) );
-
+          // Floor-level & multi-bay wing architectural layout logic (NO 2.9m isolated shoeboxes!)
+          vec3 hFloor = imHash33( vec3( storyIdx, uImSeed * 3.17, 11.73 ) );
           float isPenthouse = ( storyIdx >= uImTopFloor - 1.5 || isCrownLvl > 0.5 ) ? 1.0 : 0.0;
           float isExecutive = ( storyIdx >= uImTopFloor - 3.5 && isPenthouse < 0.5 ) ? 1.0 : 0.0;
 
-          float litProb = ( isPenthouse > 0.5 )
-            ? 0.88
-            : ( ( isExecutive > 0.5 ) ? 0.62 : ( 0.34 + 0.34 * floorRand ) );
-          float litScore = mix( hSuite.x, hRoom.x, 0.28 );
-          float isLit = ( litScore < litProb ) ? 1.0 : 0.0;
+          // Open-plan floorplates span 6 bays (~8.8m whole wing) on most commercial/penthouse floors,
+          // and 4 bays (~5.85m wide salon/boardroom) on partitioned residential/loft/meeting suites!
+          float openPlanFloor = ( isCommercial > 0.5 && hFloor.z < 0.66 ) || ( isPenthouse > 0.5 ) ? 1.0 : 0.0;
+          float suiteBays = ( openPlanFloor > 0.5 ) ? 6.0 : 4.0;
+          float suiteW = uImBayW * suiteBays;
+          float uSuite = fract( coordT / suiteW );
 
-          float warmProb = ( isPenthouse > 0.5 ) ? 0.94 : uImWarmBias;
-          float isWarm = ( mix( hSuite.y, hRoom.y, 0.22 ) < warmProb ) ? 1.0 : 0.0;
+          // 3D world-space suite cell (steps 1.9m inside building so perpendicular corner faces share suite!)
+          float worldGridW = uImBayW * 4.0;
+          vec3 suiteCell3 = vec3(
+            floor( ( P.x + faceIn.x * 1.9 ) / worldGridW ),
+            storyIdx,
+            floor( ( P.z + faceIn.z * 1.9 ) / worldGridW )
+          );
+          vec3 hSuite = imHash33( suiteCell3 + vec3( uImSeed * 2.3, uImSeed * 1.7, uImSeed * 0.9 ) );
+          vec3 hBay = imHash33( vec3( bayIdx, storyIdx, uImSeed * 4.1 ) );
 
-          vec3 warmTint = ( isPenthouse > 0.5 )
-            ? vec3( 1.0, 0.84, 0.56 )
-            : vec3( 1.0, 0.80, 0.54 );
-          vec3 coolTint = vec3( 0.72, 0.88, 1.0 );
-          vec3 suiteTint = mix( coolTint, warmTint, isWarm );
+          // Coherent 3-tier occupancy logic:
+          // - overheadLevel: main ceiling luminaire brightness (1.0 = active floor/suite, 0.16 = late-night task/mood, 0.0 = off)
+          // - taskLevel: localized monitors / floor lamps / picture lights
+          // - coreLevel: deep central elevator/corridor core (stays softly lit on commercial standby floors!)
+          float floorActivity = ( isPenthouse > 0.5 )
+            ? 0.92
+            : ( ( isExecutive > 0.5 ) ? ( 0.45 + 0.42 * hFloor.x ) : ( 0.26 + 0.58 * hFloor.x ) );
+          float occScore = ( openPlanFloor > 0.5 )
+            ? mix( hFloor.y, hSuite.x, 0.24 )
+            : mix( hSuite.x, hFloor.y, 0.34 );
 
-          // View ray & true 3D Ray-Box Intersection in physical room meters (W x H x D)
+          float isFullLit = ( occScore < floorActivity * 0.72 ) ? 1.0 : 0.0;
+          float isTaskMood = ( isFullLit < 0.5 && occScore < floorActivity + 0.16 ) ? 1.0 : 0.0;
+
+          float overheadLevel = ( isFullLit > 0.5 ) ? 1.0 : ( ( isTaskMood > 0.5 ) ? ( isCommercial > 0.5 ? 0.14 : 0.28 ) : 0.0 );
+          float taskLevel = ( isFullLit > 0.5 ) ? 1.0 : ( ( isTaskMood > 0.5 ) ? 0.95 : 0.0 );
+          float coreLevel = ( isFullLit > 0.5 )
+            ? 0.95
+            : ( ( isTaskMood > 0.5 )
+              ? 0.72
+              : ( ( isCommercial > 0.5 && hFloor.z > 0.16 ) ? 0.40 : ( isLoft > 0.5 && hFloor.y > 0.45 ? 0.24 : 0.0 ) ) );
+
+          float hasAnyInteriorLight = ( max( overheadLevel, max( taskLevel, coreLevel ) ) > 0.05 ) ? 1.0 : 0.0;
+
+          // Natural architectural light chromaticity (neutral 3800K-4100K commercial vs warm 2750K-3100K hospitality/residential)
+          float warmPick = ( isPenthouse > 0.5 ) ? 0.95 : uImWarmBias;
+          float isWarmSuite = ( mix( hSuite.y, hFloor.z, 0.35 ) < warmPick ) ? 1.0 : 0.0;
+
+          vec3 coolArchLight = vec3( 0.90, 0.95, 1.00 ); // Crisp 4100K neutral office LED (NOT neon cyan!)
+          vec3 neutralGalleryLight = vec3( 1.00, 0.94, 0.85 ); // 3400K museum halogen
+          vec3 warmArchLight = ( isRes > 0.5 || isLoft > 0.5 || isPenthouse > 0.5 )
+            ? vec3( 1.00, 0.84, 0.62 ) // 2800K warm residential/loft architectural glow
+            : vec3( 1.00, 0.90, 0.75 ); // 3200K warm executive office LED
+          vec3 lightTint = mix( coolArchLight, warmArchLight, isWarmSuite );
+          if ( isStudio > 0.5 ) {
+            lightTint = mix( neutralGalleryLight, warmArchLight, isWarmSuite * 0.6 );
+          }
+
+          // Neutral realistic interior material albedos (plaster, travertine, walnut, slate carpet — ZERO neon paint!)
+          vec3 wallAlbedo = mix( vec3( 0.72, 0.73, 0.75 ), vec3( 0.78, 0.73, 0.66 ), isWarmSuite );
+          if ( isLoft > 0.5 ) {
+            wallAlbedo = mix( vec3( 0.48, 0.38, 0.32 ), vec3( 0.66, 0.60, 0.53 ), step( 0.48, hSuite.z ) );
+          }
+          vec3 floorAlbedo = ( isRes > 0.5 || isLoft > 0.5 || isPenthouse > 0.5 )
+            ? vec3( 0.22, 0.16, 0.12 ) // Smoked walnut timber plank floor
+            : vec3( 0.13, 0.15, 0.18 ); // Charcoal architectural carpet tile / honed basalt
+
+          // View ray & true 3D Ray-Box Intersection across wide open-plan suite (suiteW x roomH x roomD)
           vec3 rayW = normalize( P - cameraPosition );
-          float roomH = ( isCrownLvl > 0.5 ) ? 3.72 : 3.024;
+          float roomH = ( isCrownLvl > 0.5 ) ? 3.74 : 3.04;
           float roomD = uImRoomDepth;
 
           vec3 p0 = vec3(
-            u0 * roomW,
-            clamp( ( v0 - 0.08 ) / 0.84, 0.02, 0.98 ) * roomH,
+            uSuite * suiteW,
+            clamp( ( v0 - 0.105 ) / 0.79, 0.01, 0.99 ) * roomH,
             0.0
           );
           vec3 rd = vec3(
@@ -838,178 +900,357 @@ function attachInteriorMappingShader(
           );
 
           float tBack = roomD / rd.z;
+          // On full-wing open-plan floors, push side partition walls 2.5x wider so ceilings run uninterrupted!
           float tSide = ( rd.x > 0.0001 )
-            ? ( ( roomW - p0.x ) / rd.x )
+            ? ( ( suiteW - p0.x ) / rd.x )
             : ( ( rd.x < -0.0001 ) ? ( -p0.x / rd.x ) : 1e5 );
+          if ( openPlanFloor > 0.5 ) {
+            tSide = ( rd.x > 0.0001 )
+              ? ( ( suiteW * 2.0 - p0.x ) / rd.x )
+              : ( ( rd.x < -0.0001 ) ? ( ( -suiteW - p0.x ) / rd.x ) : 1e5 );
+          }
           float tVert = ( rd.y > 0.0001 )
             ? ( ( roomH - p0.y ) / rd.y )
             : ( ( rd.y < -0.0001 ) ? ( -p0.y / rd.y ) : 1e5 );
 
           float tHit = min( tBack, min( tSide, tVert ) );
-          vec3 hit = p0 + rd * tHit;
+          int hitType = ( tVert <= tBack && tVert <= tSide )
+            ? ( ( rd.y > 0.0 ) ? 1 : 2 ) // 1 = ceiling, 2 = floor
+            : ( ( tBack <= tSide ) ? 3 : 4 ); // 3 = deep core / back wall, 4 = suite side partition
 
-          float hx = clamp( hit.x / roomW, 0.0, 1.0 );
+          // --- ANALYTICAL 3D INTERIOR STRUCTURAL PERIMETER COLUMNS (set back z = 0.88m every 2 bays!) ---
+          // Columns align floor-to-floor vertically behind the glass curtain wall for true 3D structural parallax!
+          float colSpan = uImBayW * 2.0;
+          float colLocalX = mod( coordT, colSpan );
+          if ( colLocalX < 0.0 ) colLocalX += colSpan;
+          // Place structural column centered on every 2nd mullion line (x = colSpan * 0.5 in shifted frame)
+          float colX0 = mod( coordT + uImBayW, colSpan );
+          if ( colX0 < 0.0 ) colX0 += colSpan;
+          float cMinX = colSpan * 0.5 - 0.19;
+          float cMaxX = colSpan * 0.5 + 0.19;
+          float cMinZ = 0.72;
+          float cMaxZ = 1.10;
+
+          float tx1 = ( abs( rd.x ) > 1e-4 ) ? ( ( cMinX - colX0 ) / rd.x ) : -1e5;
+          float tx2 = ( abs( rd.x ) > 1e-4 ) ? ( ( cMaxX - colX0 ) / rd.x ) : 1e5;
+          float txmin = min( tx1, tx2 );
+          float txmax = max( tx1, tx2 );
+          float tz1 = cMinZ / rd.z;
+          float tz2 = cMaxZ / rd.z;
+          float tColEnter = max( txmin, tz1 );
+          float tColExit = min( txmax, tz2 );
+          float colSideFace = 0.0;
+
+          if ( tColExit > max( 0.0, tColEnter ) && tColEnter > 0.0 && tColEnter < tHit ) {
+            float colHitY = p0.y + rd.y * tColEnter;
+            if ( colHitY >= 0.0 && colHitY <= roomH ) {
+              tHit = tColEnter;
+              hitType = 5; // 5 = 3D interior structural column!
+              colSideFace = ( txmin > tz1 ) ? 1.0 : 0.0;
+            }
+          }
+
+          vec3 hit = p0 + rd * tHit;
+          // World-aligned bay coordinates on interior surfaces so ceiling troffers & desks align 1:1 with mullions!
+          float hitWorldT = coordT + rd.x * tHit;
+          float hitBayFrac = fract( hitWorldT / uImBayW );
+          float hitTwoBayFrac = fract( hitWorldT / ( uImBayW * 2.0 ) );
+          float hx = clamp( hit.x / suiteW, 0.0, 1.0 );
           float hy = clamp( hit.y / roomH, 0.0, 1.0 );
           float hz = clamp( hit.z / roomD, 0.0, 1.0 );
 
           vec3 roomSurface = vec3( 0.0 );
 
-          if ( tVert <= tBack && tVert <= tSide && rd.y > 0.0 ) {
-            // --- 3D RECEDING CEILING: Acoustic grid + Linear LED Troffers + Recessed Downlights ---
-            float ceilCove = 0.34 + 0.28 * ( 1.0 - abs( hx - 0.5 ) * 1.4 ) * ( 1.0 - hz * 0.28 );
-            float gridLines = ( smoothstep( 0.03, 0.0, abs( fract( hx * 4.0 ) - 0.5 ) )
-              + smoothstep( 0.03, 0.0, abs( fract( hz * 4.0 ) - 0.5 ) ) ) * 0.14;
-            roomSurface = suiteTint * ( ceilCove - gridLines * 0.35 );
+          if ( hitType == 5 ) {
+            // --- 3D SETBACK STRUCTURAL COLUMN: Front face in dramatic silhouette, side face lit by ceiling bounce! ---
+            vec3 colMat = mix( vec3( 0.20, 0.22, 0.25 ), vec3( 0.28, 0.25, 0.22 ), isWarmSuite );
+            float vertGrad = 0.35 + 0.65 * smoothstep( 0.05, 0.96, hy );
+            float faceIllum = ( colSideFace > 0.5 )
+              ? ( 0.42 * overheadLevel + 0.14 * taskLevel + 0.08 * coreLevel )
+              : ( 0.13 * overheadLevel + 0.05 * taskLevel + 0.03 * coreLevel );
+            // Subtle architectural reveal groove near ceiling capital
+            float capitalGroove = ( abs( hy - 0.91 ) < 0.014 ) ? 0.55 : 1.0;
+            roomSurface = colMat * lightTint * vertGrad * faceIllum * capitalGroove;
+          } else if ( hitType == 1 ) {
+            // --- 3D CONTINUOUS ARCHITECTURAL CEILING PLANE (aligned across all bays of the floorplate!) ---
+            float depthAtten = 1.0 - hz * 0.28;
+            // Dark recessed slab-edge shadow zone right behind glass spandrel (0..0.32m)
+            float perimeterShadow = smoothstep( 0.01, 0.10, hz );
 
-            if ( hSuite.z < 0.58 ) {
-              // Dual receding architectural linear LED troffer strips
-              float barX = min( abs( hx - 0.27 ), abs( hx - 0.73 ) );
-              float troffer = smoothstep( 0.055, 0.018, barX )
-                * smoothstep( 0.08, 0.16, hz ) * smoothstep( 0.92, 0.84, hz );
-              roomSurface += mix( suiteTint, vec3( 1.0 ), 0.45 ) * troffer * 1.55;
+            if ( isOffice > 0.5 ) {
+              // Continuous corporate acoustic ceiling tile grid (0.73m module) + aligned linear LED troffers every bay!
+              float tileGridX = smoothstep( 0.032, 0.0, abs( fract( hitBayFrac * 2.0 ) - 0.5 ) );
+              float tileGridZ = smoothstep( 0.028, 0.0, abs( fract( hit.z / 0.73 ) - 0.5 ) );
+              vec3 ceilPlenum = vec3( 0.24, 0.25, 0.27 ) * lightTint * ( 0.26 + 0.20 * ( 1.0 - tileGridX * 0.4 - tileGridZ * 0.4 ) );
+
+              // Crisp recessed 1.2m x 0.18m architectural linear LED troffer strips centered in every bay!
+              float trofferX = smoothstep( 0.09, 0.035, abs( hitBayFrac - 0.5 ) );
+              float trofferRow1 = smoothstep( 0.18, 0.24, hz ) * smoothstep( 0.50, 0.44, hz );
+              float trofferRow2 = smoothstep( 0.58, 0.64, hz ) * smoothstep( 0.88, 0.82, hz );
+              float troffer = trofferX * max( trofferRow1, trofferRow2 );
+
+              vec3 trofferGlow = mix( lightTint, vec3( 1.0 ), 0.52 ) * troffer * 1.95;
+              roomSurface = ( ceilPlenum * overheadLevel + trofferGlow * overheadLevel + lightTint * coreLevel * smoothstep( 0.72, 0.99, hz ) * 0.22 )
+                * depthAtten * perimeterShadow;
+            } else if ( isStudio > 0.5 ) {
+              // Dark architectural gallery ceiling plenum + suspended linear track rails + warm spotlight cans
+              vec3 darkPlenum = vec3( 0.11, 0.12, 0.14 ) * lightTint * ( 0.32 * overheadLevel + 0.10 * coreLevel );
+              float trackRail = smoothstep( 0.035, 0.012, abs( hz - 0.38 ) ) + smoothstep( 0.035, 0.012, abs( hz - 0.74 ) );
+              float spotDot = smoothstep( 0.075, 0.018, length( vec2( hitBayFrac - 0.5, ( fract( hz * 2.7 ) - 0.5 ) * 0.55 ) ) );
+              vec3 spotEmit = mix( lightTint, vec3( 1.0 ), 0.48 ) * spotDot * 1.85 * max( overheadLevel, taskLevel * 0.55 );
+              roomSurface = ( darkPlenum * ( 1.0 - trackRail * 0.45 ) + spotEmit ) * perimeterShadow;
+            } else if ( isLoft > 0.5 ) {
+              // Industrial-chic exposed smoked-timber ceiling joists + warm suspended linear filament light bars
+              float timberJoist = 0.68 + 0.32 * step( 0.22, fract( hitBayFrac * 3.0 ) );
+              vec3 timberCeil = vec3( 0.28, 0.20, 0.14 ) * lightTint * timberJoist * ( 0.42 * overheadLevel + 0.14 * taskLevel );
+              float linearBar = smoothstep( 0.038, 0.012, abs( hitTwoBayFrac - 0.5 ) )
+                * smoothstep( 0.20, 0.28, hz ) * smoothstep( 0.82, 0.74, hz );
+              roomSurface = ( timberCeil + mix( lightTint, vec3( 1.0 ), 0.42 ) * linearBar * 1.75 * overheadLevel ) * perimeterShadow;
             } else {
-              // Transverse linear cove bar + 4 warm recessed architectural downlight cans
-              float coveBar = smoothstep( 0.06, 0.018, abs( hz - 0.34 ) )
-                * smoothstep( 0.12, 0.22, hx ) * smoothstep( 0.88, 0.78, hx );
-              vec2 dlUv = vec2( abs( hx - 0.5 ) - 0.22, abs( hz - 0.55 ) - 0.20 );
-              float downlight = smoothstep( 0.075, 0.015, length( dlUv ) );
-              roomSurface += mix( suiteTint, vec3( 1.0 ), 0.48 ) * ( coveBar * 1.25 + downlight * 1.7 );
+              // Luxury Residential: recessed warm gypsum coffer ceiling + perimeter LED cove + dining/living chandelier glow
+              float coveEdge = smoothstep( 0.18, 0.04, min( min( hx, 1.0 - hx ), min( abs( hz - 0.14 ), 1.0 - hz ) ) );
+              vec3 gypsumCeil = vec3( 0.34, 0.31, 0.28 ) * lightTint * ( 0.34 + 0.42 * coveEdge );
+              vec2 chandUv = vec2( ( hx - 0.5 ) * ( suiteW / 3.4 ), ( hz - 0.46 ) * 1.25 );
+              float chandRing = smoothstep( 0.20, 0.13, abs( length( chandUv ) - 0.24 ) ) + smoothstep( 0.12, 0.02, length( chandUv ) ) * 0.7;
+              vec2 dlUv = vec2( hitBayFrac - 0.5, ( fract( hz * 2.2 ) - 0.5 ) * 0.8 );
+              float downlight = smoothstep( 0.068, 0.016, length( dlUv ) );
+              roomSurface = ( gypsumCeil * max( overheadLevel, taskLevel * 0.35 )
+                + mix( lightTint, vec3( 1.0 ), 0.45 ) * ( chandRing * 1.35 * overheadLevel + downlight * 1.45 * overheadLevel ) )
+                * depthAtten * perimeterShadow;
             }
-          } else if ( tVert <= tBack && tVert <= tSide && rd.y <= 0.0 ) {
-            // --- 3D DARK FLOOR PLANE: Polished walnut/slate with diffuse ceiling troffer light pool ---
-            float pool = smoothstep( 0.55, 0.05, abs( hx - 0.5 ) )
-              * smoothstep( 0.58, 0.08, abs( hz - 0.48 ) );
-            vec3 floorTone = mix( vec3( 0.10, 0.12, 0.16 ), vec3( 0.18, 0.12, 0.08 ), isWarm );
-            float rugMask = ( hx > 0.2 && hx < 0.8 && hz > 0.24 && hz < 0.78 ) ? 0.76 : 1.0;
-            roomSurface = ( floorTone + suiteTint * pool * 0.24 ) * rugMask;
-          } else if ( tBack <= tSide ) {
-            // --- 3D BACK WALL: Ceiling wash, warm walnut wood slats, framed art & backlit shelves ---
-            float ceilWash = 0.38 + 0.62 * smoothstep( 0.04, 0.96, hy );
-            float cornerAO = ( 0.62 + 0.38 * smoothstep( 0.0, 0.14, hx ) * smoothstep( 1.0, 0.86, hx ) );
-            vec3 wallBase = mix( vec3( 0.34, 0.42, 0.54 ), vec3( 0.68, 0.48, 0.32 ), isWarm );
-            roomSurface = wallBase * suiteTint * ceilWash * cornerAO;
+          } else if ( hitType == 2 ) {
+            // --- 3D FLOOR PLANE: Natural diffuse light pools beneath ceiling fixtures + subtle rug/corridorrunner ---
+            float bayPool = smoothstep( 0.48, 0.08, abs( hitBayFrac - 0.5 ) ) * smoothstep( 0.92, 0.14, hz );
+            float coreSpill = smoothstep( 0.65, 1.0, hz ) * coreLevel * 0.24;
+            float rugZone = ( isRes > 0.5 && hx > 0.18 && hx < 0.82 && hz > 0.22 && hz < 0.76 ) ? 1.32 : 1.0;
+            roomSurface = floorAlbedo * rugZone * lightTint * ( ( 0.22 + 0.48 * bayPool ) * overheadLevel + 0.12 * taskLevel + coreSpill );
+          } else if ( hitType == 3 ) {
+            // --- 3D DEEP CENTRAL BUILDING CORE / BACK WALL (z = roomD = 4.3m..4.9m) ---
+            float ceilWash = 0.28 + 0.72 * smoothstep( 0.06, 0.95, hy );
+            // Scalloped architectural wall-washer cones from ceiling downlights
+            float scallop = 0.65 + 0.35 * smoothstep( 0.42, 0.04, abs( hitBayFrac - 0.5 ) ) * smoothstep( 0.35, 0.92, hy );
+            vec3 baseWall = wallAlbedo * lightTint * ceilWash * scallop * ( 0.72 * overheadLevel + 0.20 * taskLevel );
 
-            if ( hRoom.z < 0.36 ) {
-              // Architectural vertical walnut wood-slat accent wall + warm picture-lit gallery art
-              if ( hx < 0.42 ) {
-                float slats = 0.72 + 0.28 * sin( hx * 92.0 );
-                roomSurface *= vec3( 0.78, 0.58, 0.42 ) * slats;
+            if ( isCommercial > 0.5 ) {
+              // Deep Central Elevator / Service Core Architecture:
+              // - Flanked by vertical acoustic walnut/charcoal core panels
+              // - Central frosted-glass corridor / elevator lobby band that glows softly even on after-hours standby floors!
+              float isCoreGlassBand = ( hx > 0.22 && hx < 0.78 && hy > 0.08 && hy < 0.84 ) ? 1.0 : 0.0;
+              float mullionGrid = ( smoothstep( 0.014, 0.004, abs( fract( hitBayFrac ) - 0.5 ) )
+                + smoothstep( 0.018, 0.005, abs( hy - 0.84 ) ) ) * 0.75;
+
+              if ( hSuite.z < 0.34 && openPlanFloor < 0.5 ) {
+                // Executive Corner Boardroom: Walnut acoustic slat wall + glowing 16:9 presentation display!
+                float slats = 0.74 + 0.26 * sin( hitWorldT * 42.0 );
+                baseWall *= vec3( 0.68, 0.52, 0.38 ) * slats;
+                if ( hx > 0.28 && hx < 0.72 && hy > 0.34 && hy < 0.74 && max( overheadLevel, taskLevel ) > 0.1 ) {
+                  float bezel = ( hx < 0.295 || hx > 0.705 || hy < 0.36 || hy > 0.72 ) ? 1.0 : 0.0;
+                  // Clean executive dashboard UI widgets on presentation screen (crisp architectural realism)
+                  float uiCard = step( 0.15, fract( ( hx - 0.30 ) * 7.2 ) ) * step( 0.22, fract( ( hy - 0.36 ) * 5.5 ) );
+                  vec3 screenGlow = mix( vec3( 0.14, 0.22, 0.34 ), vec3( 0.68, 0.86, 1.0 ), 0.35 + 0.55 * uiCard ) * 1.15;
+                  baseWall = mix( screenGlow * max( overheadLevel, taskLevel ), vec3( 0.04, 0.05, 0.07 ), bezel );
+                }
+              } else if ( isStudio > 0.5 && hSuite.z < 0.68 ) {
+                // Contemporary Art Studio: Large gallery diptych/triptych canvases washed by track spotlights!
+                float artBay = fract( hx * 2.0 );
+                if ( artBay > 0.18 && artBay < 0.82 && hy > 0.28 && hy < 0.78 ) {
+                  float frame = ( artBay < 0.21 || artBay > 0.79 || hy < 0.31 || hy > 0.75 ) ? 1.0 : 0.0;
+                  float canvasTone = 0.45 + 0.45 * smoothstep( -0.4, 0.6, sin( artBay * 8.0 + hy * 5.0 + hSuite.x * 6.2 ) );
+                  vec3 canvasCol = mix( vec3( 0.16, 0.18, 0.22 ), lightTint * 0.95, canvasTone )
+                    * ( 0.85 * overheadLevel + 0.55 * taskLevel );
+                  baseWall = mix( canvasCol, vec3( 0.05, 0.05, 0.06 ), frame );
+                }
+              } else if ( isCoreGlassBand > 0.5 ) {
+                // Frosted central corridor / elevator core glass glowing softly from deep inside the tower!
+                vec3 coreTint = mix( vec3( 0.86, 0.91, 0.98 ), vec3( 1.0, 0.88, 0.70 ), 0.55 );
+                float doorwayPortal = ( abs( hx - 0.5 ) < 0.09 && hy < 0.74 ) ? 1.28 : 0.82;
+                float frostedGrad = ( 0.45 + 0.55 * smoothstep( 0.08, 0.78, hy ) ) * doorwayPortal;
+                vec3 coreRadiance = coreTint * frostedGrad * coreLevel * 0.62;
+                baseWall = mix( max( baseWall * 0.55, coreRadiance ), vec3( 0.08, 0.09, 0.11 ), clamp( mullionGrid, 0.0, 0.85 ) );
+              } else {
+                // Flank core cladding in vertical smoked walnut / dark travertine panels
+                float panelJoint = ( abs( fract( hitWorldT * 0.85 ) - 0.5 ) > 0.47 ) ? 0.68 : 1.0;
+                baseWall = ( baseWall + vec3( 0.16, 0.14, 0.12 ) * coreLevel * 0.22 ) * panelJoint;
               }
-              if ( hx > 0.48 && hx < 0.84 && hy > 0.36 && hy < 0.76 ) {
-                float border = ( hx < 0.505 || hx > 0.815 || hy < 0.385 || hy > 0.735 ) ? 1.0 : 0.0;
-                vec3 artCol = mix(
-                  suiteTint * 1.18,
-                  vec3( 0.14, 0.16, 0.22 ),
-                  step( 0.55, sin( hx * 14.0 + hy * 9.0 ) * 0.5 + 0.5 ) * 0.55
-                );
-                roomSurface = mix( artCol, vec3( 0.06, 0.06, 0.08 ), border );
-              }
-            } else if ( hRoom.z < 0.72 ) {
-              // Backlit executive library / display shelving niches
-              if ( hx > 0.16 && hx < 0.84 && hy > 0.26 && hy < 0.82 ) {
-                float shelfRow = fract( ( hy - 0.26 ) * 5.4 );
-                float shelfPlank = ( shelfRow < 0.14 ) ? 1.0 : 0.0;
-                float shelfCove = smoothstep( 0.98, 0.72, shelfRow );
-                float books = step( 0.42, fract( sin( floor( hx * 18.0 ) * 19.7 + floor( hy * 9.0 ) * 7.3 ) * 437.5 ) );
-                vec3 niche = suiteTint * ( 0.45 + 0.82 * shelfCove );
-                niche = mix( niche, vec3( 0.12, 0.10, 0.09 ), books * step( shelfRow, 0.62 ) * 0.72 );
-                roomSurface = mix( niche, vec3( 0.09, 0.08, 0.08 ), shelfPlank );
-              }
+              roomSurface = baseWall;
             } else {
-              // Soft upper architectural cove lighting wash + presentation screen glow
-              float upperCove = smoothstep( 0.78, 0.97, hy ) * 0.75;
-              roomSurface += suiteTint * upperCove;
-            }
-          } else {
-            // --- 3D SIDE PARTITION WALLS: Depth attenuation, panel joints & indirect ceiling bounce ---
-            float depthShade = ( 0.94 - 0.38 * hz ) * ( 0.36 + 0.64 * smoothstep( 0.02, 0.96, hy ) );
-            float panelSeam = ( abs( hz - 0.34 ) < 0.012 || abs( hz - 0.68 ) < 0.012 ) ? 0.65 : 1.0;
-            vec3 sideTone = mix( vec3( 0.30, 0.38, 0.48 ), vec3( 0.62, 0.45, 0.31 ), isWarm );
-            roomSurface = sideTone * suiteTint * depthShade * panelSeam;
-
-            // Side-wall vertical wood slat or art accent
-            if ( hz > 0.36 && hz < 0.72 && hy > 0.38 && hy < 0.74 && hRoom.y > 0.45 ) {
-              roomSurface *= 1.24;
-            }
-          }
-
-          // --- MID-ROOM 3D FURNITURE PARALLAX PLANE (z = 0.56 * D): Desk / Lounge Sofa + Monitor/Lamp ---
-          float tMid = ( roomD * 0.56 ) / rd.z;
-          if ( tMid < tHit && hRoom.x < 0.76 ) {
-            vec3 midP = p0 + rd * tMid;
-            float mx = midP.x / roomW;
-            float my = midP.y / roomH;
-            float deskLeft = 0.16 + hRoom.y * 0.14;
-            float deskRight = deskLeft + 0.46 + hRoom.z * 0.16;
-            if ( mx > deskLeft && mx < deskRight && my > 0.0 && my < 0.255 ) {
-              // Dark architectural desk / lounge sofa silhouette occluding back wall with 3D parallax
-              roomSurface = mix( vec3( 0.04, 0.05, 0.07 ), roomSurface, 0.14 );
-            } else if ( hSuite.x < 0.52 && mx > deskLeft + 0.11 && mx < deskRight - 0.11 && my >= 0.255 && my < 0.40 ) {
-              // Glowing ultrawide workstation monitor or warm brass table lamp shade above desk!
-              vec3 screenCol = ( hRoom.z > 0.45 )
-                ? vec3( 0.58, 0.84, 1.0 ) * 1.35
-                : vec3( 1.0, 0.84, 0.54 ) * 1.35;
-              float bezel = ( mx < deskLeft + 0.125 || mx > deskRight - 0.125 || my > 0.385 ) ? 1.0 : 0.0;
-              roomSurface = mix( screenCol, vec3( 0.04, 0.05, 0.07 ), bezel );
-            }
-          }
-
-          // --- PARTIAL ARCHITECTURAL VENETIAN / VERTICAL BLINDS NEAR GLASS (z = 0.08 * D) ---
-          if ( isPenthouse < 0.5 && hRoom.y > 0.66 ) {
-            float tBlind = ( roomD * 0.08 ) / rd.z;
-            if ( tBlind < tHit ) {
-              vec3 bp = p0 + rd * tBlind;
-              float bx = bp.x / roomW;
-              float by = bp.y / roomH;
-              if ( hRoom.z > 0.5 ) {
-                // Upper horizontal venetian blind slats
-                float blindBottom = 0.60 + 0.20 * fract( hRoom.x * 7.3 );
-                if ( by > blindBottom ) {
-                  float slats = 0.32 + 0.24 * sin( by * 115.0 );
-                  roomSurface *= slats;
+              // Residential & Boutique Loft Back Wall: Warm walnut shelving niches, picture-lit art, & hallway portal
+              if ( hSuite.z < 0.44 ) {
+                // Backlit architectural bookcase / collector display wall + warm hallway doorway on right
+                if ( hx > 0.12 && hx < 0.64 && hy > 0.20 && hy < 0.84 ) {
+                  float shelfRow = fract( ( hy - 0.20 ) * 6.2 );
+                  float plank = ( shelfRow < 0.13 ) ? 1.0 : 0.0;
+                  float ledStrip = smoothstep( 0.98, 0.70, shelfRow );
+                  float objects = step( 0.38, fract( sin( floor( hx * 24.0 ) * 17.3 + floor( hy * 10.0 ) * 9.1 ) * 413.7 ) );
+                  vec3 nicheCol = vec3( 0.95, 0.78, 0.54 ) * ( 0.28 + 0.75 * ledStrip ) * max( overheadLevel, taskLevel * 0.85 );
+                  nicheCol = mix( nicheCol, vec3( 0.10, 0.09, 0.08 ), objects * step( shelfRow, 0.64 ) * 0.76 );
+                  baseWall = mix( nicheCol, vec3( 0.08, 0.07, 0.07 ), plank );
+                }
+                if ( hx > 0.74 && hx < 0.88 && hy < 0.76 ) {
+                  // Recessed warm interior apartment foyer doorway glow
+                  baseWall = vec3( 1.0, 0.82, 0.56 ) * ( 0.48 * max( overheadLevel, taskLevel * 0.7 ) ) * ( 0.5 + 0.5 * hy );
                 }
               } else {
-                // Side-drawn vertical architectural louver blinds
-                if ( bx < 0.22 || bx > 0.78 ) {
-                  float vSlats = 0.34 + 0.24 * sin( bx * 125.0 );
-                  roomSurface *= vSlats;
+                // Travertine / walnut slat feature wall + large framed canvas under brass picture lamp
+                if ( hx < 0.34 ) {
+                  float slats = 0.72 + 0.28 * sin( hitWorldT * 52.0 );
+                  baseWall *= vec3( 0.64, 0.46, 0.32 ) * slats;
+                }
+                if ( hx > 0.42 && hx < 0.78 && hy > 0.34 && hy < 0.76 ) {
+                  float border = ( hx < 0.44 || hx > 0.76 || hy < 0.365 || hy > 0.735 ) ? 1.0 : 0.0;
+                  float picSpot = smoothstep( 0.28, 0.02, length( vec2( hx - 0.60, ( hy - 0.64 ) * 0.75 ) ) );
+                  vec3 artBase = mix( vec3( 0.20, 0.19, 0.22 ), vec3( 0.76, 0.64, 0.50 ), 0.5 + 0.4 * sin( hx * 11.0 + hy * 7.0 ) );
+                  vec3 litArt = artBase * ( ( 0.55 + 0.65 * picSpot ) * max( overheadLevel, taskLevel * 0.8 ) );
+                  baseWall = mix( litArt, vec3( 0.06, 0.06, 0.07 ), border );
+                }
+              }
+              roomSurface = baseWall;
+            }
+          } else {
+            // --- 3D SUITE SIDE PARTITION WALLS (only every 4-to-12 bays, shaded with realistic depth gradient!) ---
+            float depthShade = ( 0.92 - 0.40 * hz ) * ( 0.30 + 0.70 * smoothstep( 0.04, 0.95, hy ) );
+            float panelJoint = ( abs( hz - 0.34 ) < 0.010 || abs( hz - 0.68 ) < 0.010 ) ? 0.72 : 1.0;
+            roomSurface = wallAlbedo * lightTint * depthShade * panelJoint * ( 0.68 * overheadLevel + 0.18 * taskLevel + 0.12 * coreLevel * hz );
+          }
+
+          // --- MULTI-DEPTH 3D INTERIOR FURNITURE, WORKSTATIONS & TASK LIGHTING PARALLAX ---
+          if ( isCommercial > 0.5 ) {
+            // Depth Plane A (z = 2.95m — Inner open-plan workstation row or conference table)
+            float tRow2 = 2.95 / rd.z;
+            if ( tRow2 > 0.0 && tRow2 < tHit ) {
+              vec3 p2 = p0 + rd * tRow2;
+              float b2 = fract( ( coordT + rd.x * tRow2 ) / uImBayW );
+              float y2 = p2.y / roomH;
+              if ( b2 > 0.10 && b2 < 0.90 && y2 > 0.0 && y2 < 0.245 ) {
+                // Inner row desk & chair silhouette against glowing elevator core!
+                vec3 deskShade = vec3( 0.05, 0.06, 0.08 ) + lightTint * ( 0.10 * overheadLevel );
+                float isDeskLeg = ( y2 > 0.215 || abs( b2 - 0.5 ) < 0.22 ) ? 1.0 : 0.0;
+                if ( isDeskLeg > 0.5 ) roomSurface = deskShade;
+              } else if ( taskLevel > 0.1 && hBay.y < 0.58 && b2 > 0.24 && b2 < 0.76 && y2 >= 0.25 && y2 < 0.385 ) {
+                // Inner row dual workstation monitors
+                float splitGap = ( abs( b2 - 0.5 ) < 0.022 ) ? 0.0 : 1.0;
+                if ( splitGap > 0.5 ) {
+                  float bezel = ( b2 < 0.26 || b2 > 0.74 || y2 > 0.372 ) ? 1.0 : 0.0;
+                  vec3 monCol = mix( vec3( 0.56, 0.78, 0.98 ), vec3( 0.95, 0.88, 0.76 ), hBay.z * 0.45 ) * 0.92 * taskLevel;
+                  roomSurface = mix( monCol, vec3( 0.04, 0.05, 0.06 ), bezel );
+                }
+              }
+            }
+
+            // Depth Plane B (z = 1.68m — Perimeter open-plan workstation row with desk, task chair & monitors)
+            float tRow1 = 1.68 / rd.z;
+            if ( tRow1 > 0.0 && tRow1 < tHit ) {
+              vec3 p1 = p0 + rd * tRow1;
+              float b1 = fract( ( coordT + rd.x * tRow1 ) / uImBayW );
+              float y1 = p1.y / roomH;
+              // Architectural desk top slab (0.74m = 0.24 * roomH) + slim side modesty panels + ergonomic chair back
+              float onDesktop = ( b1 > 0.08 && b1 < 0.92 && y1 > 0.218 && y1 < 0.248 ) ? 1.0 : 0.0;
+              float onChair = ( b1 > 0.34 && b1 < 0.66 && y1 > 0.04 && y1 < 0.36 && fract( ( coordT + rd.x * tRow1 ) / ( uImBayW * 2.0 ) ) > 0.08 ) ? 1.0 : 0.0;
+              if ( onDesktop > 0.5 ) {
+                roomSurface = vec3( 0.08, 0.08, 0.10 ) + lightTint * ( 0.16 * overheadLevel + 0.06 * taskLevel );
+              } else if ( taskLevel > 0.1 && hBay.x < 0.64 && b1 > 0.22 && b1 < 0.78 && y1 >= 0.252 && y1 < 0.405 ) {
+                // Dual workstation LCD monitors with dark center gap & subtle UI content lines
+                if ( abs( b1 - 0.50 ) > 0.018 ) {
+                  float bezel = ( b1 < 0.238 || b1 > 0.762 || y1 > 0.392 || y1 < 0.262 ) ? 1.0 : 0.0;
+                  float uiLine = 0.75 + 0.25 * step( 0.35, fract( y1 * 28.0 ) );
+                  vec3 monGlow = mix( vec3( 0.62, 0.82, 1.0 ), vec3( 0.96, 0.90, 0.78 ), hBay.y * 0.4 ) * uiLine * 1.12 * taskLevel;
+                  roomSurface = mix( monGlow, vec3( 0.03, 0.04, 0.05 ), bezel );
+                }
+              } else if ( onChair > 0.5 && hBay.z < 0.78 ) {
+                roomSurface = vec3( 0.04, 0.05, 0.06 ) + lightTint * ( 0.07 * overheadLevel );
+              }
+            }
+          } else {
+            // Residential & Boutique Loft Furniture Plane (z = 2.15m: Low L-Sofa / Dining Table + Warm Standing Lamp!)
+            float tFurn = 2.15 / rd.z;
+            if ( tFurn > 0.0 && tFurn < tHit ) {
+              vec3 pf = p0 + rd * tFurn;
+              float fx = pf.x / suiteW;
+              float fy = pf.y / roomH;
+              if ( fx > 0.18 && fx < 0.66 && fy > 0.02 && fy < 0.23 ) {
+                // Low luxury bouclé/leather sofa silhouette with lit top cushion edge
+                float topEdge = smoothstep( 0.18, 0.23, fy );
+                roomSurface = mix( vec3( 0.06, 0.06, 0.07 ), vec3( 0.26, 0.22, 0.19 ) * lightTint, topEdge * max( overheadLevel, taskLevel * 0.5 ) );
+              }
+              // Standing architectural brass/linen floor lamp near living room corner (fx ~ 0.76)
+              if ( max( overheadLevel, taskLevel ) > 0.1 && hSuite.y < 0.74 ) {
+                if ( abs( fx - 0.76 ) < 0.006 && fy > 0.02 && fy < 0.48 ) {
+                  roomSurface = vec3( 0.22, 0.18, 0.12 );
+                } else if ( abs( fx - 0.76 ) < 0.042 && fy >= 0.48 && fy < 0.60 ) {
+                  // Warm glowing linen drum / cone lamp shade!
+                  float shadeGrad = 1.0 - abs( fx - 0.76 ) / 0.042 * 0.35;
+                  roomSurface = vec3( 1.0, 0.84, 0.56 ) * ( 1.45 * shadeGrad * max( overheadLevel, taskLevel ) );
                 }
               }
             }
           }
+
+          // --- ARCHITECTURAL WINDOW TREATMENTS NEAR GLASS (z = 0.22m) ---
+          // Residential/Loft: Soft translucent vertically-pleated floor-to-ceiling sheer drapery!
+          // Commercial: Crisp architectural micro-louver solar roller shades partially lowered on upper windows!
+          if ( isPenthouse < 0.5 ) {
+            float tDrape = 0.22 / rd.z;
+            if ( tDrape > 0.0 && tDrape < tHit ) {
+              vec3 dp = p0 + rd * tDrape;
+              float dx = dp.x / suiteW;
+              float dy = dp.y / roomH;
+              if ( isRes > 0.5 || isLoft > 0.5 ) {
+                // Translucent pleated linen sheer curtains framing suite edges (or half-drawn across bedrooms)
+                float curtainSpan = ( hSuite.x > 0.62 ) ? 0.46 : 0.20;
+                if ( dx < curtainSpan || dx > ( 1.0 - 0.18 ) ) {
+                  float pleat = 0.5 + 0.5 * sin( ( coordT + rd.x * tDrape ) * 36.0 );
+                  vec3 sheerTransmit = roomSurface * ( 0.48 + 0.24 * pleat )
+                    + lightTint * ( 0.16 + 0.12 * pleat ) * max( overheadLevel, taskLevel * 0.6 );
+                  roomSurface = sheerTransmit;
+                }
+              } else if ( hFloor.y > 0.52 && hBay.z > 0.48 ) {
+                // Partial translucent architectural solar roller screen lowered from window head
+                float rollerBottom = 0.56 + 0.24 * hBay.x;
+                if ( dy > rollerBottom ) {
+                  float weave = 0.90 + 0.10 * sin( dy * 140.0 );
+                  roomSurface = roomSurface * 0.34 * weave + lightTint * ( 0.07 * overheadLevel );
+                }
+              }
+            }
+          }
+
+          // Subtle window-frame perimeter vignette / mullion depth occlusion on interior view
+          float frameAO = smoothstep( 0.02, 0.11, bayU ) * smoothstep( 0.98, 0.89, bayU )
+            * smoothstep( 0.10, 0.18, v0 ) * smoothstep( 0.90, 0.81, v0 );
+          roomSurface *= ( 0.66 + 0.34 * frameAO );
 
           // --- EXTERIOR CURTAIN-GLASS FRESNEL REFLECTION + DIAGONAL SKY/CITY SPECULAR SHEEN ---
           vec3 viewDirW = -rayW;
           float ndotv = clamp( dot( faceN, viewDirW ), 0.0, 1.0 );
-          float fresnel = 0.09 + 0.64 * pow( 1.0 - ndotv, 3.8 );
+          float fresnel = 0.08 + 0.64 * pow( 1.0 - ndotv, 3.8 );
 
           vec3 reflDir = reflect( -viewDirW, faceN );
           float skyGrad = smoothstep( -0.25, 0.65, reflDir.y );
-          vec3 horizonCol = vec3( 0.16, 0.22, 0.34 );
-          vec3 zenithCol = vec3( 0.30, 0.42, 0.60 );
-          vec3 streetWarmth = vec3( 0.32, 0.22, 0.13 ) * smoothstep( 0.12, -0.35, reflDir.y ) * smoothstep( 24.0, 4.0, P.y );
+          vec3 horizonCol = vec3( 0.15, 0.21, 0.32 );
+          vec3 zenithCol = vec3( 0.28, 0.40, 0.58 );
+          vec3 streetWarmth = vec3( 0.30, 0.21, 0.13 ) * smoothstep( 0.12, -0.35, reflDir.y ) * smoothstep( 24.0, 4.0, P.y );
           vec3 envSheen = mix( horizonCol, zenithCol, skyGrad ) + streetWarmth;
 
           // Crisp architectural diagonal curtain-glass sheen bands
-          float diagWave = sin( ( coordT * 0.48 + P.y * 0.36 + reflDir.x * 1.8 ) * 2.2 );
-          float diagSheen = smoothstep( 0.55, 0.98, diagWave ) * 0.11;
-          vec3 glassExteriorAlbedo = uImGlassTint + envSheen * ( 0.36 + 0.45 * fresnel ) + vec3( diagSheen );
+          float diagWave = sin( ( coordT * 0.46 + P.y * 0.34 + reflDir.x * 1.8 ) * 2.1 );
+          float diagSheen = smoothstep( 0.58, 0.98, diagWave ) * 0.095;
+          vec3 glassExteriorAlbedo = uImGlassTint + envSheen * ( 0.34 + 0.44 * fresnel ) + vec3( diagSheen );
 
-          float roomBright = ( isPenthouse > 0.5 )
-            ? ( 0.94 + 0.24 * hRoom.z )
-            : ( 0.56 + 0.44 * hSuite.z );
+          float suiteGain = ( isPenthouse > 0.5 )
+            ? ( 0.96 + 0.20 * hSuite.z )
+            : ( 0.72 + 0.34 * hSuite.z );
 
-          // Daytime / ambient diffuse albedo retains subtle 3D room depth behind reflective glass
-          vec3 daytimeInterior = roomSurface * ( isLit > 0.5 ? 0.42 : 0.16 );
-          outAlbedo = mix( daytimeInterior + uImGlassTint * 0.45, glassExteriorAlbedo, clamp( fresnel + 0.32, 0.0, 0.94 ) );
+          // Daytime / ambient diffuse albedo retains subtle 3D open-plan room & column depth behind reflective glass
+          vec3 daytimeInterior = roomSurface * ( hasAnyInteriorLight > 0.5 ? 0.38 : 0.14 );
+          outAlbedo = mix( daytimeInterior + uImGlassTint * 0.44, glassExteriorAlbedo, clamp( fresnel + 0.30, 0.0, 0.93 ) );
 
           // Emissive radiance modulated cleanly by material.emissive * material.emissiveIntensity!
           float emissiveMag = max( emissiveScale.r, max( emissiveScale.g, emissiveScale.b ) );
-          vec3 litRadiance = roomSurface * roomBright * emissiveScale * ( 1.0 - fresnel * 0.42 );
-          vec3 unlitGlassGlow = ( envSheen * 0.22 + vec3( diagSheen * 0.65 ) ) * fresnel * clamp( emissiveMag * 0.55, 0.0, 0.45 );
+          vec3 litRadiance = roomSurface * suiteGain * emissiveScale * ( 1.0 - fresnel * 0.40 );
+          vec3 unlitGlassGlow = ( envSheen * 0.20 + vec3( diagSheen * 0.58 ) ) * fresnel * clamp( emissiveMag * 0.52, 0.0, 0.42 );
 
-          outEmissive = ( isLit > 0.5 ) ? ( litRadiance + unlitGlassGlow * 0.35 ) : unlitGlassGlow;
-          outRoughness = 0.085;
+          outEmissive = ( hasAnyInteriorLight > 0.5 ) ? ( litRadiance + unlitGlassGlow * 0.32 ) : unlitGlassGlow;
+          outRoughness = 0.08;
           outMetalness = 0.22;
         }
         `
@@ -1555,89 +1796,437 @@ function createLicensePlateTexture(text: string): THREE.CanvasTexture {
 }
 
 // ============================================================================
-// SCULPTED VEHICLES (HERO GT COUPE + 2 PHYSICS-DRIVEN AVENUE VEHICLES)
+// SCULPTED 3D LOFTED VEHICLES (HERO GT COUPE + 2 PHYSICS-DRIVEN AVENUE VEHICLES)
 // ============================================================================
 
-/** Detailed multi-spoke concave alloy wheel with ventilated brake rotor & red caliper */
+interface CarLoftSpec {
+  length: number;
+  halfWidth: number;
+  frontAxleX: number;
+  rearAxleX: number;
+  wheelArchR: number;
+  archLift: number;
+  fenderFlare: number;
+  // Control stations [u (0=rear .. 1=front), yBottom, yTop, planWidthFactor]
+  stations: [number, number, number, number][];
+}
+
+/**
+ * Generates a true 3D multi-station lofted automotive body shell with curved plan-view nose/tail taper,
+ * outward muscular wheel-arch fender flares, semicircular wheel-arch cutouts, coke-bottle door undercut,
+ * and crowned hood/decklid creases (eliminating flat 2D ExtrudeGeometry box sides!).
+ */
+function createLoftedCarBodyGeometry(spec: CarLoftSpec): THREE.BufferGeometry {
+  const NX = 34;
+  const xMin = -spec.length * 0.5;
+  const xMax = spec.length * 0.5;
+
+  const sampleProfile = (u: number): [number, number, number] => {
+    const sts = spec.stations;
+    if (u <= sts[0][0]) return [sts[0][1], sts[0][2], sts[0][3]];
+    for (let k = 0; k < sts.length - 1; k++) {
+      const a = sts[k];
+      const b = sts[k + 1];
+      if (u <= b[0]) {
+        const t = (u - a[0]) / Math.max(1e-5, b[0] - a[0]);
+        const s = t * t * (3 - 2 * t);
+        return [
+          a[1] + (b[1] - a[1]) * s,
+          a[2] + (b[2] - a[2]) * s,
+          a[3] + (b[3] - a[3]) * s
+        ];
+      }
+    }
+    const last = sts[sts.length - 1];
+    return [last[1], last[2], last[3]];
+  };
+
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const RING_VERTS = 16;
+
+  for (let i = 0; i <= NX; i++) {
+    const u = i / NX;
+    const x = xMin + u * spec.length;
+    const [yBotBase, yTopBase, wFactor] = sampleProfile(u);
+
+    // Wheel-arch cutout lift & muscular fender blister flare around front & rear axles
+    const df = (x - spec.frontAxleX) / spec.wheelArchR;
+    const dr = (x - spec.rearAxleX) / spec.wheelArchR;
+    const archF = df * df < 1.0 ? Math.sqrt(1.0 - df * df) : 0.0;
+    const archR = dr * dr < 1.0 ? Math.sqrt(1.0 - dr * dr) : 0.0;
+    const archFactor = Math.max(archF, archR);
+
+    const blisterF = Math.exp(-Math.pow((x - spec.frontAxleX) / (spec.wheelArchR * 1.22), 2));
+    const blisterR = Math.exp(-Math.pow((x - spec.rearAxleX) / (spec.wheelArchR * 1.28), 2));
+    const doorWaistPinch =
+      Math.exp(-Math.pow((x - (spec.frontAxleX + spec.rearAxleX) * 0.5) / 0.95, 2)) * 0.022;
+
+    const w =
+      spec.halfWidth * wFactor +
+      spec.fenderFlare * Math.max(blisterF, blisterR * 1.12) -
+      doorWaistPinch;
+
+    const hSpan = Math.max(0.14, yTopBase - yBotBase);
+    const yArchRim = Math.min(yTopBase - 0.06, yBotBase + archFactor * spec.archLift);
+    const yLowerCrease = Math.max(yArchRim + 0.025, yBotBase + hSpan * 0.30);
+    const yMidFlank = Math.max(yLowerCrease + 0.03, yBotBase + hSpan * 0.56);
+    const yBelt = yTopBase - hSpan * 0.13;
+    const yShoulder = yTopBase - hSpan * 0.035;
+    const hoodCrown = 0.022 * Math.sin(u * Math.PI);
+
+    // 16 clockwise cross-section points (top center -> +Z flank -> bottom center -> -Z flank)
+    const ring: [number, number][] = [
+      [yTopBase + hoodCrown, 0.0],
+      [yTopBase + hoodCrown * 0.85, w * 0.38],
+      [yShoulder, w * 0.84],
+      [yBelt, w * 0.965],
+      [yMidFlank, w * 1.0],
+      [yLowerCrease, w * 0.945 + archFactor * 0.035],
+      [yArchRim, w * 0.965],
+      [yBotBase, w * 0.74],
+      [yBotBase, 0.0],
+      [yBotBase, -w * 0.74],
+      [yArchRim, -w * 0.965],
+      [yLowerCrease, -w * 0.945 - archFactor * 0.035],
+      [yMidFlank, -w * 1.0],
+      [yBelt, -w * 0.965],
+      [yShoulder, -w * 0.84],
+      [yTopBase + hoodCrown * 0.85, -w * 0.38]
+    ];
+
+    for (let j = 0; j < RING_VERTS; j++) {
+      positions.push(x, ring[j][0], ring[j][1]);
+    }
+  }
+
+  for (let i = 0; i < NX; i++) {
+    const r0 = i * RING_VERTS;
+    const r1 = (i + 1) * RING_VERTS;
+    for (let j = 0; j < RING_VERTS; j++) {
+      const jNext = (j + 1) % RING_VERTS;
+      const a = r0 + j;
+      const b = r1 + j;
+      const c = r0 + jNext;
+      const d = r1 + jNext;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  // Seal rear (i = 0, outward -X) & front (i = NX, outward +X) end caps
+  const [rBot0, rTop0] = sampleProfile(0);
+  const rearCenterIdx = positions.length / 3;
+  positions.push(xMin, (rBot0 + rTop0) * 0.5, 0);
+  for (let j = 0; j < RING_VERTS; j++) {
+    const jNext = (j + 1) % RING_VERTS;
+    indices.push(rearCenterIdx, jNext, j);
+  }
+
+  const [fBotN, fTopN] = sampleProfile(1);
+  const frontCenterIdx = positions.length / 3;
+  positions.push(xMax, (fBotN + fTopN) * 0.5, 0);
+  const lastRing = NX * RING_VERTS;
+  for (let j = 0; j < RING_VERTS; j++) {
+    const jNext = (j + 1) % RING_VERTS;
+    indices.push(frontCenterIdx, lastRing + j, lastRing + jNext);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+interface CabinLoftSpec {
+  // Control stations [x, yBase, yRoof, halfWBase, halfWRoof] from rear glass base to front windshield cowl
+  stations: [number, number, number, number, number][];
+}
+
+/**
+ * Generates a 3D tapered & inward-sloping ("tumblehome") automotive glass greenhouse canopy
+ * with curved windshield plan-view wrap, sloped side windows, and crowned roof profile.
+ */
+function createLoftedCabinGeometry(spec: CabinLoftSpec): THREE.BufferGeometry {
+  const NX = 22;
+  const sts = spec.stations;
+  const xMin = sts[0][0];
+  const xMax = sts[sts.length - 1][0];
+
+  const sampleCab = (x: number): [number, number, number, number] => {
+    if (x <= sts[0][0]) return [sts[0][1], sts[0][2], sts[0][3], sts[0][4]];
+    for (let k = 0; k < sts.length - 1; k++) {
+      const a = sts[k];
+      const b = sts[k + 1];
+      if (x <= b[0]) {
+        const t = (x - a[0]) / Math.max(1e-5, b[0] - a[0]);
+        const s = t * t * (3 - 2 * t);
+        return [
+          a[1] + (b[1] - a[1]) * s,
+          a[2] + (b[2] - a[2]) * s,
+          a[3] + (b[3] - a[3]) * s,
+          a[4] + (b[4] - a[4]) * s
+        ];
+      }
+    }
+    const last = sts[sts.length - 1];
+    return [last[1], last[2], last[3], last[4]];
+  };
+
+  const RING_VERTS = 12;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= NX; i++) {
+    const u = i / NX;
+    const x = xMin + u * (xMax - xMin);
+    const [yBase, yRoof, wBase, wRoof] = sampleCab(x);
+    const h = Math.max(0.03, yRoof - yBase);
+    const crown = 0.024 * Math.sin(u * Math.PI);
+
+    const ring: [number, number][] = [
+      [yRoof + crown, 0.0],
+      [yRoof + crown * 0.65, wRoof * 0.55],
+      [yRoof - h * 0.08, wRoof],
+      [yBase + h * 0.52, (wBase + wRoof) * 0.52],
+      [yBase + h * 0.08, wBase],
+      [yBase, wBase * 0.85],
+      [yBase, 0.0],
+      [yBase, -wBase * 0.85],
+      [yBase + h * 0.08, -wBase],
+      [yBase + h * 0.52, -(wBase + wRoof) * 0.52],
+      [yRoof - h * 0.08, -wRoof],
+      [yRoof + crown * 0.65, -wRoof * 0.55]
+    ];
+
+    for (let j = 0; j < RING_VERTS; j++) {
+      positions.push(x, ring[j][0], ring[j][1]);
+    }
+  }
+
+  for (let i = 0; i < NX; i++) {
+    const r0 = i * RING_VERTS;
+    const r1 = (i + 1) * RING_VERTS;
+    for (let j = 0; j < RING_VERTS; j++) {
+      const jNext = (j + 1) % RING_VERTS;
+      indices.push(r0 + j, r0 + jNext, r1 + j, r1 + j, r0 + jNext, r1 + jNext);
+    }
+  }
+
+  const [yb0, yr0] = sampleCab(xMin);
+  const rearIdx = positions.length / 3;
+  positions.push(xMin, (yb0 + yr0) * 0.5, 0);
+  for (let j = 0; j < RING_VERTS; j++) {
+    indices.push(rearIdx, (j + 1) % RING_VERTS, j);
+  }
+
+  const [ybN, yrN] = sampleCab(xMax);
+  const frontIdx = positions.length / 3;
+  positions.push(xMax, (ybN + yrN) * 0.5, 0);
+  const lastR = NX * RING_VERTS;
+  for (let j = 0; j < RING_VERTS; j++) {
+    indices.push(frontIdx, lastR + j, lastR + ((j + 1) % RING_VERTS));
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Adds dark recessed 3D cylindrical wheel-house inner fender liners inside all 4 wheel arches */
+function addRecessedWheelWells(
+  parent: THREE.Object3D,
+  frontAxleX: number,
+  rearAxleX: number,
+  archRadius: number,
+  halfTrackZ: number,
+  wellWidth: number,
+  linerMat: THREE.Material
+): void {
+  const archShellGeo = new THREE.CylinderGeometry(
+    archRadius,
+    archRadius,
+    wellWidth,
+    18,
+    1,
+    false,
+    0,
+    Math.PI
+  );
+  // Rotate cylinder axis (+Y) to wheel axle (+Z) while keeping half-arch opening pointing DOWN (+Y arch top!)
+  archShellGeo.rotateZ(Math.PI / 2);
+  archShellGeo.rotateY(Math.PI / 2);
+
+  const backPlateGeo = new THREE.CircleGeometry(archRadius * 0.98, 18, 0, Math.PI);
+
+  for (const ax of [frontAxleX, rearAxleX]) {
+    for (const side of [-1, 1]) {
+      const liner = new THREE.Mesh(archShellGeo, linerMat);
+      liner.position.set(ax, archRadius * 0.92, side * (halfTrackZ - wellWidth * 0.18));
+      parent.add(liner);
+
+      const innerWall = new THREE.Mesh(backPlateGeo, linerMat);
+      innerWall.position.set(ax, archRadius * 0.92, side * (halfTrackZ - wellWidth * 0.62));
+      if (side < 0) innerWall.rotation.y = Math.PI;
+      parent.add(innerWall);
+    }
+  }
+}
+
+/** Adds twin matte-black windshield wiper arms & blades + aerodynamic roof shark-fin antenna */
+function addAutomotiveWipersAndFin(
+  parent: THREE.Object3D,
+  cowlX: number,
+  cowlY: number,
+  finX: number,
+  finY: number,
+  wiperMat: THREE.Material,
+  bodyMat: THREE.Material
+): void {
+  for (const zOff of [-0.26, 0.16]) {
+    const wiperArm = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.014, 0.48), wiperMat);
+    wiperArm.position.set(cowlX - 0.04, cowlY + 0.035, zOff);
+    wiperArm.rotation.y = 0.16;
+    wiperArm.rotation.z = 0.34;
+    parent.add(wiperArm);
+  }
+
+  // Sculpted shark-fin roof antenna
+  const finShape = new THREE.Shape();
+  finShape.moveTo(-0.09, 0);
+  finShape.lineTo(0.09, 0);
+  finShape.quadraticCurveTo(0.02, 0.055, -0.075, 0.068);
+  finShape.closePath();
+  const finGeo = new THREE.ExtrudeGeometry(finShape, {
+    depth: 0.026,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2
+  });
+  finGeo.translate(0, 0, -0.013);
+  const finMesh = new THREE.Mesh(finGeo, bodyMat);
+  finMesh.position.set(finX, finY - 0.005, 0);
+  parent.add(finMesh);
+}
+
+/** Detailed multi-spoke concave alloy wheel with rounded tire shoulder, brake rotor & performance caliper */
 function createDetailedWheel(
   radius: number,
   width: number,
   spokes: number,
-  materials: MaterialLibrary
+  materials: MaterialLibrary,
+  caliperMat?: THREE.Material
 ): THREE.Group {
   const wg = new THREE.Group();
 
-  // Tire tread & rounded sidewall
+  // Main tire tread belt + dual rounded tire sidewalls (realistic radial tire shoulder!)
   const tire = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius, radius, width, 24),
+    new THREE.CylinderGeometry(radius, radius, width * 0.76, 28),
     materials.rubberGrip
   );
   tire.rotation.x = Math.PI / 2;
   tire.castShadow = true;
   wg.add(tire);
 
-  // Outer alloy rim lip
+  const sidewallGeo = new THREE.TorusGeometry(radius * 0.835, radius * 0.165, 12, 28);
+  for (const sz of [-1, 1]) {
+    const sw = new THREE.Mesh(sidewallGeo, materials.rubberGrip);
+    sw.scale.set(1, 1, 0.42);
+    sw.position.z = sz * (width * 0.34);
+    wg.add(sw);
+  }
+
+  // Machined alloy outer & inner rim flanges
   const rimOuter = new THREE.Mesh(
-    new THREE.TorusGeometry(radius * 0.68, 0.022, 10, 24),
+    new THREE.TorusGeometry(radius * 0.68, 0.019, 10, 28),
     materials.brushedTitanium
   );
-  rimOuter.position.z = width * 0.44;
+  rimOuter.position.z = width * 0.43;
   wg.add(rimOuter);
 
   const rimBack = rimOuter.clone();
-  rimBack.position.z = -width * 0.44;
+  rimBack.position.z = -width * 0.42;
   wg.add(rimBack);
 
-  // Deep concave wheel barrel
+  // Deep concave satin-obsidian wheel barrel
   const barrel = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.66, radius * 0.66, width * 0.84, 20),
+    new THREE.CylinderGeometry(radius * 0.665, radius * 0.665, width * 0.82, 24),
     materials.obsidianSteel
   );
   barrel.rotation.x = Math.PI / 2;
   wg.add(barrel);
 
-  // Ventilated brushed steel brake rotor inside wheel
+  // Brushed steel ventilated brake rotor + dark central rotor hat + 5 lug bolts
   const rotor = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.52, radius * 0.52, 0.03, 18),
+    new THREE.CylinderGeometry(radius * 0.53, radius * 0.53, 0.028, 24),
     materials.chromePolished
   );
   rotor.rotation.x = Math.PI / 2;
   rotor.position.z = width * 0.14;
   wg.add(rotor);
 
-  // Anodized red performance brake caliper (offset on front side of rotor)
-  const caliper = new THREE.Mesh(
-    createBeveledBox(radius * 0.24, radius * 0.34, 0.055, 0.015, 0.006),
-    materials.anodizedRed
+  const rotorHat = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.25, radius * 0.25, 0.044, 16),
+    materials.obsidianSteel
   );
-  caliper.position.set(radius * 0.34, radius * 0.08, width * 0.2);
+  rotorHat.rotation.x = Math.PI / 2;
+  rotorHat.position.z = width * 0.16;
+  wg.add(rotorHat);
+
+  // Performance multi-piston brake caliper
+  const caliper = new THREE.Mesh(
+    createBeveledBox(radius * 0.24, radius * 0.38, 0.062, 0.016, 0.006),
+    caliperMat ?? materials.anodizedRed
+  );
+  caliper.position.set(radius * 0.36, radius * 0.09, width * 0.20);
+  caliper.rotation.z = -0.18;
   wg.add(caliper);
 
-  // Multi-spoke concave alloy spokes
-  const spokeGeo = new THREE.BoxGeometry(radius * 1.32, 0.022, 0.022);
-  const pairs = Math.max(4, Math.floor(spokes / 2));
-  for (let i = 0; i < pairs; i++) {
-    const sp = new THREE.Mesh(spokeGeo, materials.brushedTitanium);
-    sp.rotation.z = (i / pairs) * Math.PI;
-    sp.position.z = width * 0.42;
-    wg.add(sp);
+  // Sculpted Y-spoke / twin-blade concave alloy spokes angling outward from recessed hub to rim lip
+  const spokeLen = radius * 0.54;
+  const spokeGeo = new THREE.BoxGeometry(spokeLen, 0.018, 0.022);
+  const spokeCount = Math.max(6, spokes);
+  for (let i = 0; i < spokeCount; i++) {
+    const baseAng = (i / spokeCount) * Math.PI * 2;
+    for (const fork of [-0.11, 0.11]) {
+      const sp = new THREE.Mesh(spokeGeo, materials.brushedTitanium);
+      const midR = radius * 0.41;
+      const ang = baseAng + fork * 0.55;
+      sp.position.set(Math.cos(ang) * midR, Math.sin(ang) * midR, width * 0.39);
+      sp.rotation.z = baseAng + fork * 1.15;
+      sp.rotation.y = -0.14 * Math.cos(baseAng);
+      sp.rotation.x = 0.14 * Math.sin(baseAng);
+      wg.add(sp);
+    }
   }
 
-  // Champagne-brass center-lock hub cap
+  // Champagne-brass center-lock hub cap & 5 chrome wheel lug studs
   const hub = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.16, radius * 0.18, 0.04, 14),
+    new THREE.CylinderGeometry(radius * 0.14, radius * 0.165, 0.048, 16),
     materials.champagneBrass
   );
   hub.rotation.x = Math.PI / 2;
-  hub.position.z = width * 0.43;
+  hub.position.z = width * 0.405;
   wg.add(hub);
+
+  const lugGeo = new THREE.CylinderGeometry(0.01, 0.01, 0.022, 8);
+  lugGeo.rotateX(Math.PI / 2);
+  for (let k = 0; k < 5; k++) {
+    const la = (k / 5) * Math.PI * 2;
+    const lug = new THREE.Mesh(lugGeo, materials.chromePolished);
+    lug.position.set(Math.cos(la) * radius * 0.105, Math.sin(la) * radius * 0.105, width * 0.425);
+    wg.add(lug);
+  }
 
   return wg;
 }
 
 /**
- * Hero Parked Matte-Obsidian & Champagne GT Sports Coupe (facing +X, wheel ground at local y = 0).
- * 1:1 true automotive dimensions: 4.56m long × 1.94m wide × 1.28m tall.
+ * Hero Parked Satin-Obsidian & Champagne Widebody GT Sports Coupe (facing +X, wheel ground y = 0).
+ * True 3D lofted widebody fastback bodywork: 4.62m long × 1.96m wide × 1.29m tall.
  */
 function buildHeroGTCoupe(
   materials: MaterialLibrary,
@@ -1649,117 +2238,179 @@ function buildHeroGTCoupe(
 } {
   const g = new THREE.Group();
 
-  const mattePaint = new THREE.MeshStandardMaterial({
-    color: '#171a22',
-    roughness: 0.28,
-    metalness: 0.82
+  const satinObsidianPaint = new THREE.MeshStandardMaterial({
+    color: '#161b25',
+    roughness: 0.22,
+    metalness: 0.86
+  });
+  const glossBlackPillarMat = new THREE.MeshStandardMaterial({
+    color: '#090b10',
+    roughness: 0.08,
+    metalness: 0.65
   });
   const carbonTrim = new THREE.MeshStandardMaterial({
-    color: '#111318',
-    roughness: 0.42,
-    metalness: 0.46
+    color: '#101319',
+    roughness: 0.38,
+    metalness: 0.48
+  });
+  const wheelWellLinerMat = new THREE.MeshStandardMaterial({
+    color: '#08090d',
+    roughness: 0.92,
+    metalness: 0.08,
+    side: THREE.DoubleSide
   });
   const cabinGlassMat = new THREE.MeshPhysicalMaterial({
-    color: '#162030',
+    color: '#131d2c',
     transparent: true,
-    opacity: 0.56,
-    roughness: 0.05,
-    metalness: 0.12,
+    opacity: 0.58,
+    roughness: 0.04,
+    metalness: 0.14,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04
+    clearcoatRoughness: 0.03
   });
 
-  // 1) Sculpted GT side-profile body extruded across width (authentic aerodynamic coupe silhouette!)
-  const bodyProfile = new THREE.Shape();
-  bodyProfile.moveTo(-2.22, 0.22); // Rear lower diffuser
-  bodyProfile.lineTo(2.26, 0.2); // Front carbon splitter lip
-  bodyProfile.quadraticCurveTo(2.34, 0.34, 2.24, 0.54); // Low sculpted nose
-  bodyProfile.quadraticCurveTo(1.78, 0.74, 1.05, 0.8); // Long sloping aerodynamic hood
-  bodyProfile.lineTo(0.88, 0.84); // Base of windshield cowl
-  bodyProfile.lineTo(-1.55, 0.88); // Rear haunch beltline
-  bodyProfile.quadraticCurveTo(-2.12, 0.86, -2.26, 0.68); // Fastback tail deck
-  bodyProfile.lineTo(-2.28, 0.34); // Rear fascia
-  bodyProfile.closePath();
-
-  const mainBodyGeo = new THREE.ExtrudeGeometry(bodyProfile, {
-    depth: 1.66,
-    bevelEnabled: true,
-    bevelThickness: 0.12,
-    bevelSize: 0.08,
-    bevelSegments: 4
+  // 1) True 3D Multi-Station Lofted Widebody GT Fastback Body Shell with Wheel-Arch Cutouts!
+  const bodyGeo = createLoftedCarBodyGeometry({
+    length: 4.62,
+    halfWidth: 0.92,
+    frontAxleX: 1.39,
+    rearAxleX: -1.36,
+    wheelArchR: 0.395,
+    archLift: 0.255,
+    fenderFlare: 0.058,
+    stations: [
+      [0.0, 0.26, 0.67, 0.78], // Sculpted tapered rear tail
+      [0.07, 0.22, 0.84, 0.94], // Rear haunch deck
+      [0.20, 0.18, 0.88, 1.0], // Rear wheel-arch crest
+      [0.44, 0.17, 0.85, 0.96], // Sculpted door waist
+      [0.68, 0.17, 0.83, 0.99], // Front fender cowl
+      [0.82, 0.17, 0.75, 0.98], // Front axle power hood
+      [0.93, 0.18, 0.58, 0.89], // Sloping GT nose
+      [1.0, 0.21, 0.44, 0.68] // Aerodynamic front nose cone
+    ]
   });
-  mainBodyGeo.translate(0, 0, -0.83);
-  const mainBody = new THREE.Mesh(mainBodyGeo, mattePaint);
+  const mainBody = new THREE.Mesh(bodyGeo, satinObsidianPaint);
   mainBody.castShadow = true;
   mainBody.receiveShadow = true;
   g.add(mainBody);
 
-  // 2) Sculpted wide muscular front & rear fender arches
-  const fenderGeo = createBeveledBox(1.06, 0.42, 0.22, 0.14, 0.04);
-  for (const sx of [-1.36, 1.38]) {
-    for (const sz of [-0.88, 0.88]) {
-      const fender = new THREE.Mesh(fenderGeo, mattePaint);
-      fender.position.set(sx, 0.54, sz);
-      g.add(fender);
-    }
-  }
+  // Dark recessed 3D inner wheel-house liners inside all 4 wheel arches
+  addRecessedWheelWells(g, 1.39, -1.36, 0.382, 0.88, 0.32, wheelWellLinerMat);
 
-  // Hood sculpted twin power-dome creases + champagne pinstripe accent
-  for (const sz of [-0.42, 0.42]) {
-    const crease = new THREE.Mesh(
-      createBeveledBox(1.12, 0.04, 0.09, 0.015, 0.008),
-      mattePaint
+  // Front sculpted carbon aero grille mouth + vertical intake slats + side aero dive-planes
+  const frontGrilleMouth = new THREE.Mesh(
+    createBeveledBox(0.14, 0.17, 1.06, 0.03, 0.01),
+    wheelWellLinerMat
+  );
+  frontGrilleMouth.position.set(2.26, 0.30, 0);
+  g.add(frontGrilleMouth);
+
+  for (let gz = -0.42; gz <= 0.43; gz += 0.14) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.016), carbonTrim);
+    slat.position.set(2.31, 0.30, gz);
+    g.add(slat);
+  }
+  for (const side of [-1, 1]) {
+    const sideIntake = new THREE.Mesh(
+      createBeveledBox(0.16, 0.13, 0.26, 0.02, 0.008),
+      wheelWellLinerMat
     );
-    crease.position.set(1.48, 0.78, sz);
-    crease.rotation.z = -0.11;
-    g.add(crease);
-  }
-  const sideAccent = createBeveledBox(2.45, 0.024, 0.03, 0.006, 0.003);
-  for (const sz of [-0.94, 0.94]) {
-    const trim = new THREE.Mesh(sideAccent, materials.champagneBrass);
-    trim.position.set(0.02, 0.23, sz);
-    g.add(trim);
+    sideIntake.position.set(2.19, 0.33, side * 0.66);
+    sideIntake.rotation.y = -side * 0.22;
+    g.add(sideIntake);
+
+    // Carbon front bumper aero canard winglet
+    const canard = makeHorizontalBevel(0.22, 0.016, 0.09, 0.02, 0.004, carbonTrim);
+    canard.position.set(2.18, 0.29, side * 0.84);
+    canard.rotation.z = -0.14;
+    canard.rotation.y = -side * 0.26;
+    g.add(canard);
   }
 
-  // Front carbon splitter + side rocker skirts + rear diffuser + quad chrome exhausts
-  const frontSplitter = makeHorizontalBevel(0.42, 0.04, 1.88, 0.06, 0.008, carbonTrim);
-  frontSplitter.position.set(2.18, 0.16, 0);
+  // Hood twin carbon extractor vents + champagne rocker pinstripe blades
+  for (const sz of [-0.34, 0.34]) {
+    const hoodVent = new THREE.Mesh(
+      createBeveledBox(0.46, 0.022, 0.13, 0.015, 0.005),
+      carbonTrim
+    );
+    hoodVent.position.set(1.42, 0.775, sz);
+    hoodVent.rotation.z = -0.11;
+    g.add(hoodVent);
+  }
+
+  // Front carbon aero splitter + sculpted side rocker blades + 5-fin rear carbon diffuser + quad exhausts
+  const frontSplitter = makeHorizontalBevel(0.36, 0.032, 1.78, 0.08, 0.008, carbonTrim);
+  frontSplitter.position.set(2.18, 0.17, 0);
   g.add(frontSplitter);
 
-  const rearDiffuser = makeHorizontalBevel(0.32, 0.18, 1.64, 0.04, 0.01, carbonTrim);
-  rearDiffuser.position.set(-2.22, 0.24, 0);
-  g.add(rearDiffuser);
+  for (const side of [-1, 1]) {
+    const sideSkirt = makeHorizontalBevel(1.78, 0.028, 0.11, 0.02, 0.006, carbonTrim);
+    sideSkirt.position.set(0.02, 0.175, side * 0.91);
+    g.add(sideSkirt);
 
-  const exhaustGeo = new THREE.CylinderGeometry(0.042, 0.046, 0.16, 14);
-  exhaustGeo.rotateZ(Math.PI / 2);
-  for (const ez of [-0.56, -0.44, 0.44, 0.56]) {
-    const tip = new THREE.Mesh(exhaustGeo, materials.chromePolished);
-    tip.position.set(-2.34, 0.22, ez);
-    g.add(tip);
+    const brassTrim = new THREE.Mesh(
+      createBeveledBox(1.72, 0.018, 0.022, 0.004, 0.002),
+      materials.champagneBrass
+    );
+    brassTrim.position.set(0.02, 0.195, side * 0.955);
+    g.add(brassTrim);
   }
 
-  // 3) Visible Interior Cockpit (twin leather bucket seats, glowing dashboard & steering wheel!)
-  for (const sz of [-0.36, 0.36]) {
+  const rearDiffuser = makeHorizontalBevel(0.30, 0.17, 1.56, 0.05, 0.01, carbonTrim);
+  rearDiffuser.position.set(-2.22, 0.23, 0);
+  g.add(rearDiffuser);
+
+  for (const fz of [-0.30, -0.15, 0.0, 0.15, 0.30]) {
+    const fin = new THREE.Mesh(
+      createBeveledBox(0.24, 0.15, 0.018, 0.005, 0.003),
+      carbonTrim
+    );
+    fin.position.set(-2.28, 0.22, fz);
+    g.add(fin);
+  }
+
+  const exhaustOuterGeo = new THREE.CylinderGeometry(0.046, 0.05, 0.16, 16);
+  exhaustOuterGeo.rotateZ(Math.PI / 2);
+  const exhaustInnerGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.165, 14);
+  exhaustInnerGeo.rotateZ(Math.PI / 2);
+  for (const ez of [-0.58, -0.45, 0.45, 0.58]) {
+    const tip = new THREE.Mesh(exhaustOuterGeo, materials.chromePolished);
+    tip.position.set(-2.31, 0.22, ez);
+    g.add(tip);
+    const core = new THREE.Mesh(exhaustInnerGeo, wheelWellLinerMat);
+    core.position.set(-2.315, 0.22, ez);
+    g.add(core);
+  }
+
+  // 2) Visible Interior Cockpit (sculpted leather sport seats with integrated headrests, center console, dash & steering wheel)
+  for (const sz of [-0.35, 0.35]) {
     const seatBase = new THREE.Mesh(
-      createBeveledBox(0.52, 0.12, 0.44, 0.04, 0.015),
+      createBeveledBox(0.50, 0.11, 0.42, 0.04, 0.015),
       materials.stitchedLeather
     );
-    seatBase.position.set(-0.22, 0.56, sz);
+    seatBase.position.set(-0.20, 0.54, sz);
     g.add(seatBase);
 
     const seatBack = new THREE.Mesh(
-      createBeveledBox(0.14, 0.58, 0.42, 0.04, 0.015),
+      createBeveledBox(0.13, 0.58, 0.40, 0.04, 0.015),
       materials.stitchedLeather
     );
-    seatBack.position.set(-0.46, 0.84, sz);
+    seatBack.position.set(-0.44, 0.82, sz);
     seatBack.rotation.z = 0.26;
     g.add(seatBack);
   }
-  const dash = new THREE.Mesh(
-    createBeveledBox(0.36, 0.24, 1.32, 0.03, 0.01),
+  const centerTunnel = new THREE.Mesh(
+    createBeveledBox(0.95, 0.18, 0.18, 0.03, 0.01),
     materials.obsidianSteel
   );
-  dash.position.set(0.56, 0.78, 0);
+  centerTunnel.position.set(0.05, 0.58, 0);
+  g.add(centerTunnel);
+
+  const dash = new THREE.Mesh(
+    createBeveledBox(0.36, 0.22, 1.24, 0.03, 0.01),
+    materials.obsidianSteel
+  );
+  dash.position.set(0.56, 0.77, 0);
   g.add(dash);
 
   const dashClusterMat = new THREE.MeshStandardMaterial({
@@ -1769,142 +2420,229 @@ function buildHeroGTCoupe(
     roughness: 0.2
   });
   moodTargets.push({ mat: dashClusterMat, midnight: 1.5, dusk: 1.1, morning: 0.25 });
-  const dashGlow = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 0.34), dashClusterMat);
-  dashGlow.position.set(0.4, 0.86, 0.34);
+  const dashGlow = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.085, 0.34), dashClusterMat);
+  dashGlow.position.set(0.40, 0.85, 0.33);
   g.add(dashGlow);
 
   const steeringWheel = new THREE.Mesh(
-    new THREE.TorusGeometry(0.14, 0.018, 8, 18),
+    new THREE.TorusGeometry(0.135, 0.018, 8, 18),
     materials.stitchedLeather
   );
   steeringWheel.rotation.y = Math.PI / 2;
   steeringWheel.rotation.x = 0.22;
-  steeringWheel.position.set(0.28, 0.84, 0.34);
+  steeringWheel.position.set(0.28, 0.83, 0.33);
   g.add(steeringWheel);
 
-  // 4) Sleek Fastback Greenhouse Glass Canopy + Roof Pillars
-  const cabinProfile = new THREE.Shape();
-  cabinProfile.moveTo(-1.38, 0.82);
-  cabinProfile.lineTo(0.86, 0.8);
-  cabinProfile.quadraticCurveTo(0.42, 1.24, -0.06, 1.27); // Windshield rake
-  cabinProfile.lineTo(-0.78, 1.24); // Sleek low roofline
-  cabinProfile.quadraticCurveTo(-1.18, 1.06, -1.42, 0.84); // Fastback rear glass
-  cabinProfile.closePath();
-
-  const cabinGeo = new THREE.ExtrudeGeometry(cabinProfile, {
-    depth: 1.26,
-    bevelEnabled: true,
-    bevelThickness: 0.09,
-    bevelSize: 0.06,
-    bevelSegments: 3
+  // 3) True 3D Lofted Tumblehome Fastback Glass Canopy + Structural A/B/C Pillars + Panoramic Roof!
+  const cabinGeo = createLoftedCabinGeometry({
+    stations: [
+      [-1.54, 0.83, 0.86, 0.54, 0.44], // Fastback rear glass tail
+      [-1.12, 0.85, 1.13, 0.68, 0.53], // Rear C-pillar haunch
+      [-0.68, 0.85, 1.26, 0.72, 0.56], // Rear roof header
+      [-0.08, 0.84, 1.28, 0.74, 0.57], // Cabin apex
+      [0.36, 0.83, 1.16, 0.73, 0.56], // Mid windshield rake
+      [0.86, 0.80, 0.83, 0.66, 0.54] // Front cowl base
+    ]
   });
-  cabinGeo.translate(0, 0, -0.63);
   const cabinGlass = new THREE.Mesh(cabinGeo, cabinGlassMat);
   g.add(cabinGlass);
 
-  // Matte-obsidian roof skin cap over greenhouse
-  const roofSkin = makeHorizontalBevel(0.82, 0.045, 1.18, 0.08, 0.015, mattePaint);
-  roofSkin.position.set(-0.38, 1.28, 0);
-  g.add(roofSkin);
+  // Sculpted body-color roof cant-rails framing a flush smoked-glass panoramic roof panel
+  for (const side of [-1, 1]) {
+    const cantRail = createTubeStrut(
+      [
+        [-1.38, 0.90, side * 0.52],
+        [-0.70, 1.255, side * 0.55],
+        [-0.06, 1.278, side * 0.56],
+        [0.80, 0.83, side * 0.63]
+      ],
+      0.026,
+      satinObsidianPaint,
+      18,
+      8
+    );
+    g.add(cantRail);
 
-  // Aerodynamic side mirrors on slim stalks + flush brass door handles
+    // Gloss-black B-pillar divider & lower chrome/brass window belt moulding
+    const bPillar = createTubeStrut(
+      [
+        [-0.36, 0.85, side * 0.72],
+        [-0.38, 1.255, side * 0.555]
+      ],
+      0.022,
+      glossBlackPillarMat,
+      6,
+      6
+    );
+    g.add(bPillar);
+
+    const windowTrim = createTubeStrut(
+      [
+        [-1.36, 0.85, side * 0.58],
+        [-0.36, 0.85, side * 0.74],
+        [0.78, 0.82, side * 0.68]
+      ],
+      0.011,
+      materials.champagneBrass,
+      12,
+      6
+    );
+    g.add(windowTrim);
+  }
+
+  // Windshield wipers + shark-fin roof antenna
+  addAutomotiveWipersAndFin(g, 0.84, 0.81, -0.66, 1.28, glossBlackPillarMat, satinObsidianPaint);
+
+  // Aerodynamic twin-stalk wing mirrors with amber LED turn-signal strip + flush brass door handles
+  const mirrorSignalMat = new THREE.MeshStandardMaterial({
+    color: '#ffd27d',
+    emissive: new THREE.Color('#ffaa33'),
+    emissiveIntensity: 1.4,
+    roughness: 0.15
+  });
+  moodTargets.push({ mat: mirrorSignalMat, midnight: 1.4, dusk: 1.0, morning: 0.2 });
+
   for (const side of [-1, 1]) {
     const stalk = new THREE.Mesh(
-      createBeveledBox(0.08, 0.04, 0.14, 0.008, 0.003),
-      mattePaint
+      createBeveledBox(0.09, 0.032, 0.13, 0.008, 0.003),
+      carbonTrim
     );
-    stalk.position.set(0.62, 0.88, side * 0.92);
+    stalk.position.set(0.56, 0.87, side * 0.82);
+    stalk.rotation.x = side * 0.22;
     g.add(stalk);
 
     const housing = new THREE.Mesh(
-      createBeveledBox(0.14, 0.085, 0.17, 0.03, 0.012),
-      mattePaint
+      createBeveledBox(0.15, 0.078, 0.16, 0.028, 0.012),
+      satinObsidianPaint
     );
-    housing.position.set(0.58, 0.91, side * 1.02);
+    housing.position.set(0.52, 0.91, side * 0.92);
+    housing.rotation.y = -side * 0.16;
     g.add(housing);
 
+    const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.01, 0.12), mirrorSignalMat);
+    ledStrip.position.set(0.56, 0.91, side * 0.93);
+    ledStrip.rotation.y = -side * 0.16;
+    g.add(ledStrip);
+
     const handle = new THREE.Mesh(
-      createBeveledBox(0.18, 0.022, 0.024, 0.005, 0.002),
+      createBeveledBox(0.19, 0.02, 0.022, 0.005, 0.002),
       materials.champagneBrass
     );
-    handle.position.set(-0.24, 0.72, side * 0.955);
+    handle.position.set(-0.24, 0.72, side * 0.915);
     g.add(handle);
   }
 
-  // 5) Active Rear Deck Wing Spoiler
-  const wingBlade = makeHorizontalBevel(0.24, 0.028, 1.56, 0.04, 0.008, carbonTrim);
-  wingBlade.position.set(-2.06, 1.04, 0);
-  wingBlade.rotation.z = 0.09;
+  // 4) Active Swan-Neck Carbon Rear Wing Spoiler
+  const wingBlade = makeHorizontalBevel(0.24, 0.024, 1.48, 0.05, 0.008, carbonTrim);
+  wingBlade.position.set(-2.06, 1.01, 0);
+  wingBlade.rotation.z = 0.085;
   g.add(wingBlade);
-  for (const wz of [-0.52, 0.52]) {
+  for (const wz of [-0.48, 0.48]) {
     const strut = new THREE.Mesh(
-      createBeveledBox(0.09, 0.18, 0.028, 0.006, 0.003),
-      materials.obsidianSteel
+      createBeveledBox(0.11, 0.17, 0.024, 0.008, 0.003),
+      glossBlackPillarMat
     );
-    strut.position.set(-2.02, 0.94, wz);
+    strut.position.set(-2.01, 0.91, wz);
+    strut.rotation.z = -0.18;
     g.add(strut);
   }
 
-  // 6) Crystalline Dual LED DRL Headlights + Full-Width Glowing Red Rear Tailbar + License Plate
+  // 5) Multi-Optic Quad LED Matrix Projector Headlights in Dark Housings + Sculpted 3D LED Tail-Blade
   const drlMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     emissive: new THREE.Color('#e6f4ff'),
-    emissiveIntensity: 2.8,
-    roughness: 0.1,
+    emissiveIntensity: 2.9,
+    roughness: 0.08,
     toneMapped: false
   });
-  moodTargets.push({ mat: drlMat, midnight: 2.8, dusk: 2.2, morning: 0.65 });
+  moodTargets.push({ mat: drlMat, midnight: 2.9, dusk: 2.2, morning: 0.65 });
 
-  for (const hz of [-0.62, 0.62]) {
-    const lens = new THREE.Mesh(
-      createBeveledBox(0.24, 0.075, 0.34, 0.02, 0.006),
-      drlMat
+  const projOpticGeo = new THREE.CylinderGeometry(0.026, 0.022, 0.05, 12);
+  projOpticGeo.rotateZ(Math.PI / 2);
+
+  for (const side of [-1, 1]) {
+    const hlGroup = new THREE.Group();
+    hlGroup.position.set(2.08, 0.55, side * 0.61);
+    hlGroup.rotation.y = -side * 0.24;
+    hlGroup.rotation.z = -0.18;
+
+    const bucket = new THREE.Mesh(
+      createBeveledBox(0.24, 0.082, 0.34, 0.024, 0.008),
+      glossBlackPillarMat
     );
-    lens.position.set(2.2, 0.58, hz);
-    lens.rotation.z = -0.22;
-    g.add(lens);
+    hlGroup.add(bucket);
+
+    // Twin internal crystalline LED matrix projectors
+    for (const pz of [-0.075, 0.055]) {
+      const optic = new THREE.Mesh(projOpticGeo, drlMat);
+      optic.position.set(0.105, 0.004, pz);
+      hlGroup.add(optic);
+    }
+    // Signature razor-thin L-blade DRL lightguide
+    const drlBlade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.014, 0.30), drlMat);
+    drlBlade.position.set(0.06, -0.026, 0.0);
+    hlGroup.add(drlBlade);
+
+    g.add(hlGroup);
   }
 
   const tailbarMat = new THREE.MeshStandardMaterial({
     color: '#ff4858',
-    emissive: new THREE.Color('#ff1832'),
-    emissiveIntensity: 2.5,
-    roughness: 0.12,
+    emissive: new THREE.Color('#ff1630'),
+    emissiveIntensity: 2.6,
+    roughness: 0.1,
     toneMapped: false
   });
-  moodTargets.push({ mat: tailbarMat, midnight: 2.5, dusk: 2.0, morning: 0.5 });
+  moodTargets.push({ mat: tailbarMat, midnight: 2.6, dusk: 2.0, morning: 0.52 });
+
+  const tailChannel = new THREE.Mesh(
+    createBeveledBox(0.08, 0.072, 1.48, 0.02, 0.006),
+    glossBlackPillarMat
+  );
+  tailChannel.position.set(-2.24, 0.65, 0);
+  g.add(tailChannel);
 
   const tailbar = new THREE.Mesh(
-    createBeveledBox(0.06, 0.052, 1.56, 0.015, 0.006),
+    createBeveledBox(0.055, 0.032, 1.44, 0.012, 0.004),
     tailbarMat
   );
-  tailbar.position.set(-2.29, 0.64, 0);
+  tailbar.position.set(-2.265, 0.655, 0);
   g.add(tailbar);
+
+  for (const side of [-1, 1]) {
+    const outerFinLight = new THREE.Mesh(
+      createBeveledBox(0.12, 0.048, 0.18, 0.012, 0.004),
+      tailbarMat
+    );
+    outerFinLight.position.set(-2.21, 0.65, side * 0.64);
+    outerFinLight.rotation.y = side * 0.22;
+    g.add(outerFinLight);
+  }
 
   // License plate ("AURA-86") on front & rear
   const plateTex = createLicensePlateTexture('AURA-86');
   const plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.35 });
-  const plateGeo = new THREE.PlaneGeometry(0.46, 0.115);
+  const plateGeo = new THREE.PlaneGeometry(0.45, 0.11);
   const rearPlate = new THREE.Mesh(plateGeo, plateMat);
   rearPlate.rotation.y = -Math.PI / 2;
-  rearPlate.position.set(-2.32, 0.44, 0);
+  rearPlate.position.set(-2.285, 0.45, 0);
   g.add(rearPlate);
 
   const frontPlate = new THREE.Mesh(plateGeo, plateMat);
   frontPlate.rotation.y = Math.PI / 2;
-  frontPlate.position.set(2.34, 0.33, 0);
+  frontPlate.position.set(2.33, 0.32, 0);
   g.add(frontPlate);
 
-  // 7) 4 Detailed 10-Spoke Concave Alloy Wheels with Red Brake Calipers
+  // 6) 4 Detailed 10-Spoke Y-Fork Concave Alloy Wheels with Red Performance Calipers
   const wheelR = 0.34;
   const wheelPositions: [number, number][] = [
-    [1.38, 0.88],
-    [1.38, -0.88],
+    [1.39, 0.88],
+    [1.39, -0.88],
     [-1.36, 0.88],
     [-1.36, -0.88]
   ];
   for (const [wx, wz] of wheelPositions) {
-    const w = createDetailedWheel(wheelR, 0.27, 10, materials);
+    const w = createDetailedWheel(wheelR, 0.27, 10, materials, materials.anodizedRed);
     w.position.set(wx, wheelR, wz);
     if (wz < 0) w.rotation.y = Math.PI;
     g.add(w);
@@ -1959,7 +2697,8 @@ interface PhysicsTrafficVehicle {
 }
 
 /**
- * Builds either an Executive Luxury Sedan or Sleek Urban Electric SUV/Taxi (local front = +X).
+ * Builds either a Pearl-Platinum Executive Luxury Sedan (South Ave) or a Midnight-Slate
+ * Urban Electric Crossover SUV/Taxi (East Ave) using true 3D lofted bodywork & tumblehome cabins.
  * Separates sprung `chassisGroup` from unsprung `wheels` so braking visibly pitches the nose!
  */
 function buildPhysicsTrafficVehicle(
@@ -1972,109 +2711,268 @@ function buildPhysicsTrafficVehicle(
   root.add(chassisGroup);
 
   const isSuv = variant === 'ev_suv';
-  const wheelRadius = isSuv ? 0.35 : 0.33;
+  const wheelRadius = isSuv ? 0.355 : 0.335;
+  const axleX = isSuv ? 1.41 : 1.48;
 
+  // High-contrast Pearl-Champagne Silver on Executive Sedan & Deep Midnight Slate-Emerald on EV SUV!
   const paintMat = new THREE.MeshStandardMaterial({
-    color: isSuv ? '#1e2736' : '#252a36',
-    roughness: 0.22,
-    metalness: 0.84
+    color: isSuv ? '#1d2f42' : '#c0c8d4',
+    roughness: isSuv ? 0.20 : 0.17,
+    metalness: isSuv ? 0.85 : 0.88
   });
-  const accentMat = isSuv ? materials.champagneBrass : materials.brushedTitanium;
+  const glossBlackMat = new THREE.MeshStandardMaterial({
+    color: '#0b0d13',
+    roughness: 0.08,
+    metalness: 0.62
+  });
+  const claddingMat = new THREE.MeshStandardMaterial({
+    color: '#13161e',
+    roughness: 0.48,
+    metalness: 0.35
+  });
+  const linerMat = new THREE.MeshStandardMaterial({
+    color: '#08090c',
+    roughness: 0.92,
+    metalness: 0.06,
+    side: THREE.DoubleSide
+  });
+  const accentMat = isSuv ? materials.champagneBrass : materials.chromePolished;
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: '#111a28',
+    color: '#0f1824',
     transparent: true,
-    opacity: 0.72,
-    roughness: 0.06,
-    metalness: 0.14,
-    clearcoat: 1.0
+    opacity: 0.76,
+    roughness: 0.05,
+    metalness: 0.16,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04
   });
 
-  // Sculpted side-profile body
-  const profile = new THREE.Shape();
-  if (isSuv) {
-    profile.moveTo(-2.22, 0.26);
-    profile.lineTo(2.24, 0.26);
-    profile.quadraticCurveTo(2.34, 0.48, 2.24, 0.78);
-    profile.lineTo(1.22, 0.96);
-    profile.lineTo(-2.14, 0.98);
-    profile.lineTo(-2.28, 0.62);
-    profile.closePath();
-  } else {
-    profile.moveTo(-2.36, 0.22);
-    profile.lineTo(2.36, 0.22);
-    profile.quadraticCurveTo(2.44, 0.42, 2.32, 0.66);
-    profile.lineTo(1.18, 0.84);
-    profile.lineTo(-2.22, 0.86);
-    profile.lineTo(-2.4, 0.56);
-    profile.closePath();
-  }
-
-  const bodyGeo = new THREE.ExtrudeGeometry(profile, {
-    depth: 1.62,
-    bevelEnabled: true,
-    bevelThickness: 0.1,
-    bevelSize: 0.07,
-    bevelSegments: 3
-  });
-  bodyGeo.translate(0, 0, -0.81);
+  // 1) True 3D Multi-Station Lofted Automotive Body Shell with Wheel-Arch Cutouts!
+  const bodyGeo = createLoftedCarBodyGeometry(
+    isSuv
+      ? {
+          length: 4.60,
+          halfWidth: 0.90,
+          frontAxleX: axleX,
+          rearAxleX: -axleX,
+          wheelArchR: 0.42,
+          archLift: 0.27,
+          fenderFlare: 0.042,
+          stations: [
+            [0.0, 0.28, 0.88, 0.82],
+            [0.08, 0.25, 0.99, 0.95],
+            [0.22, 0.23, 1.00, 1.0],
+            [0.50, 0.22, 0.98, 0.975],
+            [0.74, 0.22, 0.95, 1.0],
+            [0.88, 0.23, 0.85, 0.94],
+            [1.0, 0.26, 0.64, 0.74]
+          ]
+        }
+      : {
+          length: 4.82,
+          halfWidth: 0.89,
+          frontAxleX: axleX,
+          rearAxleX: -axleX,
+          wheelArchR: 0.395,
+          archLift: 0.245,
+          fenderFlare: 0.038,
+          stations: [
+            [0.0, 0.24, 0.72, 0.79],
+            [0.09, 0.21, 0.87, 0.95],
+            [0.22, 0.19, 0.89, 1.0],
+            [0.50, 0.18, 0.86, 0.97],
+            [0.73, 0.18, 0.84, 0.995],
+            [0.88, 0.19, 0.72, 0.93],
+            [1.0, 0.22, 0.50, 0.72]
+          ]
+        }
+  );
   const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
   chassisGroup.add(bodyMesh);
 
-  // Upper cabin greenhouse
-  const cab = new THREE.Shape();
-  if (isSuv) {
-    cab.moveTo(-1.92, 0.96);
-    cab.lineTo(1.12, 0.94);
-    cab.lineTo(0.48, 1.56);
-    cab.lineTo(-1.46, 1.56);
-    cab.closePath();
-  } else {
-    cab.moveTo(-1.68, 0.84);
-    cab.lineTo(1.06, 0.82);
-    cab.lineTo(0.42, 1.38);
-    cab.lineTo(-0.92, 1.38);
-    cab.closePath();
+  addRecessedWheelWells(chassisGroup, axleX, -axleX, wheelRadius + 0.048, 0.85, 0.30, linerMat);
+
+  // Lower rocker trim & front architectural grille / EV skid plate
+  for (const side of [-1, 1]) {
+    const rocker = makeHorizontalBevel(1.94, 0.032, 0.09, 0.015, 0.005, claddingMat);
+    rocker.position.set(0, isSuv ? 0.23 : 0.19, side * 0.87);
+    chassisGroup.add(rocker);
+
+    const rockerTrim = new THREE.Mesh(
+      createBeveledBox(1.86, 0.016, 0.018, 0.004, 0.002),
+      accentMat
+    );
+    rockerTrim.position.set(0, isSuv ? 0.25 : 0.21, side * 0.905);
+    chassisGroup.add(rockerTrim);
   }
-  const cabGeo = new THREE.ExtrudeGeometry(cab, {
-    depth: 1.32,
-    bevelEnabled: true,
-    bevelThickness: 0.08,
-    bevelSize: 0.05,
-    bevelSegments: 3
-  });
-  cabGeo.translate(0, 0, -0.66);
+
+  if (isSuv) {
+    // EV SUV satin-titanium front & rear skid-plate diffusers
+    const frontSkid = makeHorizontalBevel(0.24, 0.08, 1.18, 0.04, 0.008, materials.brushedTitanium);
+    frontSkid.position.set(2.24, 0.28, 0);
+    chassisGroup.add(frontSkid);
+
+    const rearSkid = makeHorizontalBevel(0.22, 0.10, 1.24, 0.04, 0.008, materials.brushedTitanium);
+    rearSkid.position.set(-2.24, 0.29, 0);
+    chassisGroup.add(rearSkid);
+  } else {
+    // Executive Luxury Sedan sculpted obsidian grille + horizontal chrome louver bars
+    const grilleFrame = new THREE.Mesh(
+      createBeveledBox(0.12, 0.24, 0.98, 0.03, 0.01),
+      accentMat
+    );
+    grilleFrame.position.set(2.36, 0.43, 0);
+    chassisGroup.add(grilleFrame);
+
+    const grilleCore = new THREE.Mesh(
+      createBeveledBox(0.13, 0.21, 0.92, 0.025, 0.008),
+      glossBlackMat
+    );
+    grilleCore.position.set(2.365, 0.43, 0);
+    chassisGroup.add(grilleCore);
+
+    for (const gy of [0.37, 0.43, 0.49]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.012, 0.88), accentMat);
+      bar.position.set(2.42, gy, 0);
+      chassisGroup.add(bar);
+    }
+
+    // Dual flush chrome exhaust finishers on rear bumper
+    for (const ez of [-0.52, 0.52]) {
+      const exh = new THREE.Mesh(
+        createBeveledBox(0.10, 0.055, 0.18, 0.015, 0.005),
+        materials.chromePolished
+      );
+      exh.position.set(-2.37, 0.24, ez);
+      chassisGroup.add(exh);
+    }
+  }
+
+  // 2) True 3D Lofted Tumblehome Cabin Greenhouse + Gloss-Black Pillars + Panoramic Sunroof
+  const cabGeo = createLoftedCabinGeometry(
+    isSuv
+      ? {
+          stations: [
+            [-2.02, 0.96, 1.00, 0.68, 0.56],
+            [-1.72, 0.98, 1.54, 0.75, 0.59],
+            [-0.65, 0.98, 1.58, 0.78, 0.61],
+            [0.36, 0.96, 1.56, 0.77, 0.60],
+            [1.14, 0.93, 0.96, 0.70, 0.57]
+          ]
+        }
+      : {
+          stations: [
+            [-1.78, 0.85, 0.88, 0.62, 0.50],
+            [-1.12, 0.87, 1.35, 0.73, 0.56],
+            [-0.24, 0.87, 1.39, 0.75, 0.58],
+            [0.36, 0.85, 1.34, 0.74, 0.57],
+            [1.12, 0.82, 0.85, 0.68, 0.55]
+          ]
+        }
+  );
   const cabMesh = new THREE.Mesh(cabGeo, glassMat);
   chassisGroup.add(cabMesh);
 
-  // Roof cap & subtle trim rails
-  const roofH = isSuv ? 1.59 : 1.4;
-  const roofCap = makeHorizontalBevel(isSuv ? 1.88 : 1.34, 0.04, 1.24, 0.06, 0.012, paintMat);
-  roofCap.position.set(isSuv ? -0.48 : -0.25, roofH, 0);
-  chassisGroup.add(roofCap);
-
-  // Side mirrors + metallic window belt trim
+  // Body-color roof cant-rails, gloss-black B/C pillars, panoramic glass insert & roof rails
+  const roofH = isSuv ? 1.59 : 1.40;
   for (const side of [-1, 1]) {
-    const mirror = new THREE.Mesh(
-      createBeveledBox(0.12, 0.08, 0.16, 0.025, 0.01),
-      paintMat
-    );
-    mirror.position.set(0.76, isSuv ? 1.02 : 0.92, side * 0.96);
-    chassisGroup.add(mirror);
+    const cantPts: [number, number, number][] = isSuv
+      ? [
+          [-1.82, 1.02, side * 0.64],
+          [-1.68, 1.55, side * 0.58],
+          [0.36, 1.565, side * 0.59],
+          [1.08, 0.95, side * 0.66]
+        ]
+      : [
+          [-1.68, 0.89, side * 0.58],
+          [-1.06, 1.36, side * 0.55],
+          [0.34, 1.35, side * 0.56],
+          [1.06, 0.84, side * 0.64]
+        ];
+    const cantRail = createTubeStrut(cantPts, 0.028, paintMat, 18, 8);
+    chassisGroup.add(cantRail);
 
+    // Gloss-black B-pillar (and C-pillar divider on SUV)
+    const bPillar = createTubeStrut(
+      [
+        [-0.12, isSuv ? 0.98 : 0.87, side * 0.75],
+        [-0.14, roofH - 0.03, side * 0.58]
+      ],
+      0.024,
+      glossBlackMat,
+      6,
+      6
+    );
+    chassisGroup.add(bPillar);
+
+    if (isSuv) {
+      const cPillar = createTubeStrut(
+        [
+          [-1.06, 0.98, side * 0.74],
+          [-1.08, roofH - 0.035, side * 0.58]
+        ],
+        0.024,
+        glossBlackMat,
+        6,
+        6
+      );
+      chassisGroup.add(cPillar);
+
+      // Brushed champagne/titanium SUV roof rail
+      const roofRail = makeHorizontalBevel(1.76, 0.026, 0.034, 0.008, 0.003, materials.brushedTitanium);
+      roofRail.position.set(-0.62, roofH + 0.022, side * 0.54);
+      chassisGroup.add(roofRail);
+    }
+
+    // Metallic window beltline moulding + 4 flush front & rear door handles + two-tone wing mirrors
     const belt = new THREE.Mesh(
-      createBeveledBox(isSuv ? 2.8 : 2.5, 0.024, 0.025, 0.005, 0.002),
+      createBeveledBox(isSuv ? 2.95 : 2.75, 0.02, 0.022, 0.005, 0.002),
       accentMat
     );
-    belt.position.set(-0.24, isSuv ? 0.96 : 0.85, side * 0.88);
+    belt.position.set(-0.36, isSuv ? 0.97 : 0.86, side * 0.77);
     chassisGroup.add(belt);
+
+    for (const hx of [0.22, -0.68]) {
+      const handle = new THREE.Mesh(
+        createBeveledBox(0.17, 0.02, 0.022, 0.005, 0.002),
+        accentMat
+      );
+      handle.position.set(hx, isSuv ? 0.84 : 0.74, side * 0.885);
+      chassisGroup.add(handle);
+    }
+
+    const mirrorStalk = new THREE.Mesh(
+      createBeveledBox(0.07, 0.03, 0.11, 0.008, 0.003),
+      glossBlackMat
+    );
+    mirrorStalk.position.set(0.76, isSuv ? 0.99 : 0.88, side * 0.80);
+    chassisGroup.add(mirrorStalk);
+
+    const mirrorCap = new THREE.Mesh(
+      createBeveledBox(0.14, 0.082, 0.15, 0.028, 0.01),
+      paintMat
+    );
+    mirrorCap.position.set(0.73, isSuv ? 1.02 : 0.91, side * 0.89);
+    mirrorCap.rotation.y = -side * 0.14;
+    chassisGroup.add(mirrorCap);
   }
 
-  // EV Taxi illuminated champagne rooftop sign for East Ave EV SUV
+  addAutomotiveWipersAndFin(
+    chassisGroup,
+    1.10,
+    isSuv ? 0.94 : 0.83,
+    isSuv ? -1.48 : -0.96,
+    roofH + 0.01,
+    glossBlackMat,
+    glossBlackMat
+  );
+
+  // EV Taxi illuminated aerodynamic rooftop sign pod on sleek twin struts for East Ave EV SUV
   if (isSuv) {
     const taxiSignTex = materials.createSignTexture('EV · CAB', '', {
       w: 256,
       h: 96,
-      bg: '#161b26',
+      bg: '#141924',
       fg: '#ffdf9e',
       accent: '#f0bc68'
     });
@@ -2083,60 +2981,130 @@ function buildPhysicsTrafficVehicle(
       emissiveMap: taxiSignTex,
       emissive: new THREE.Color('#ffd386'),
       emissiveIntensity: 1.85,
-      roughness: 0.2,
+      roughness: 0.18,
       toneMapped: false
     });
     moodTargets.push({ mat: taxiSignMat, midnight: 1.9, dusk: 1.45, morning: 0.35 });
 
+    const taxiMount = makeHorizontalBevel(0.32, 0.024, 0.62, 0.03, 0.006, glossBlackMat);
+    taxiMount.position.set(-0.18, roofH + 0.02, 0);
+    chassisGroup.add(taxiMount);
+
     const taxiPod = new THREE.Mesh(
-      createBeveledBox(0.26, 0.13, 0.56, 0.03, 0.008),
+      createBeveledBox(0.24, 0.115, 0.54, 0.035, 0.01),
       taxiSignMat
     );
-    taxiPod.position.set(-0.1, roofH + 0.08, 0);
+    taxiPod.position.set(-0.18, roofH + 0.088, 0);
     chassisGroup.add(taxiPod);
   }
 
-  // Headlight LED bar
+  // 3) Multi-Optic Projector LED Matrix Headlamps (+ Full-Width EV Horizon Lightbar on SUV)
   const headMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     emissive: new THREE.Color('#e6f4ff'),
     emissiveIntensity: 2.9,
-    roughness: 0.1,
+    roughness: 0.08,
     toneMapped: false
   });
   moodTargets.push({ mat: headMat, midnight: 2.9, dusk: 2.2, morning: 0.65 });
 
-  for (const hz of [-0.6, 0.6]) {
-    const hl = new THREE.Mesh(
-      createBeveledBox(0.14, 0.08, 0.36, 0.02, 0.005),
-      headMat
+  const projGeo = new THREE.CylinderGeometry(0.024, 0.02, 0.045, 12);
+  projGeo.rotateZ(Math.PI / 2);
+
+  for (const side of [-1, 1]) {
+    const hlG = new THREE.Group();
+    hlG.position.set(isSuv ? 2.18 : 2.28, isSuv ? 0.68 : 0.55, side * 0.59);
+    hlG.rotation.y = -side * 0.22;
+    hlG.rotation.z = -0.10;
+
+    const bucket = new THREE.Mesh(
+      createBeveledBox(0.18, 0.086, 0.32, 0.022, 0.006),
+      glossBlackMat
     );
-    hl.position.set(isSuv ? 2.26 : 2.36, isSuv ? 0.68 : 0.58, hz);
-    chassisGroup.add(hl);
+    hlG.add(bucket);
+
+    for (const pz of [-0.065, 0.055]) {
+      const optic = new THREE.Mesh(projGeo, headMat);
+      optic.position.set(0.075, 0.005, pz);
+      hlG.add(optic);
+    }
+    const drlStrip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.014, 0.28), headMat);
+    drlStrip.position.set(0.05, 0.032, 0);
+    hlG.add(drlStrip);
+
+    chassisGroup.add(hlG);
   }
 
-  // Dynamic rear red brake light bar (flares brightly under physical deceleration!)
+  if (isSuv) {
+    // Signature modern EV full-width horizon LED DRL bar connecting front headlamps
+    const evFrontBar = new THREE.Mesh(
+      createBeveledBox(0.05, 0.018, 1.02, 0.006, 0.003),
+      headMat
+    );
+    evFrontBar.position.set(2.28, 0.70, 0);
+    chassisGroup.add(evFrontBar);
+  }
+
+  // 4) Dynamic 3D Sculpted Rear Red Brake Light Bar + License Plates
   const brakeLightMat = new THREE.MeshStandardMaterial({
     color: '#ff4254',
     emissive: new THREE.Color('#ff142c'),
     emissiveIntensity: 1.5,
-    roughness: 0.12,
+    roughness: 0.1,
     toneMapped: false
   });
 
+  const rearX = isSuv ? -2.26 : -2.36;
+  const rearY = isSuv ? 0.76 : 0.65;
+  const rearHousing = new THREE.Mesh(
+    createBeveledBox(0.08, 0.076, 1.44, 0.02, 0.006),
+    glossBlackMat
+  );
+  rearHousing.position.set(rearX + 0.02, rearY, 0);
+  chassisGroup.add(rearHousing);
+
   const rearBar = new THREE.Mesh(
-    createBeveledBox(0.08, 0.072, 1.52, 0.015, 0.005),
+    createBeveledBox(0.055, 0.038, 1.40, 0.012, 0.004),
     brakeLightMat
   );
-  rearBar.position.set(isSuv ? -2.28 : -2.4, isSuv ? 0.72 : 0.64, 0);
+  rearBar.position.set(rearX, rearY, 0);
   chassisGroup.add(rearBar);
 
-  // Unsprung rotating alloy wheels
+  for (const side of [-1, 1]) {
+    const cornerBrake = new THREE.Mesh(
+      createBeveledBox(0.14, 0.058, 0.18, 0.014, 0.004),
+      brakeLightMat
+    );
+    cornerBrake.position.set(rearX + 0.05, rearY, side * 0.62);
+    cornerBrake.rotation.y = side * 0.24;
+    chassisGroup.add(cornerBrake);
+  }
+
+  const plateCode = isSuv ? 'EV-408' : 'AURA-01';
+  const plateTex = createLicensePlateTexture(plateCode);
+  const plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.35 });
+  const plateGeo = new THREE.PlaneGeometry(0.44, 0.105);
+  const rPlate = new THREE.Mesh(plateGeo, plateMat);
+  rPlate.rotation.y = -Math.PI / 2;
+  rPlate.position.set(rearX - 0.032, isSuv ? 0.56 : 0.46, 0);
+  chassisGroup.add(rPlate);
+
+  const fPlate = new THREE.Mesh(plateGeo, plateMat);
+  fPlate.rotation.y = Math.PI / 2;
+  fPlate.position.set(isSuv ? 2.305 : 2.415, 0.31, 0);
+  chassisGroup.add(fPlate);
+
+  // 5) Unsprung Rotating Multi-Spoke Concave Alloy Wheels
   const wheels: THREE.Object3D[] = [];
-  const axleX = isSuv ? 1.4 : 1.48;
   for (const wx of [axleX, -axleX]) {
     for (const wz of [0.85, -0.85]) {
-      const w = createDetailedWheel(wheelRadius, 0.24, 8, materials);
+      const w = createDetailedWheel(
+        wheelRadius,
+        0.245,
+        isSuv ? 8 : 10,
+        materials,
+        materials.champagneBrass
+      );
       w.position.set(wx, wheelRadius, wz);
       if (wz < 0) w.rotation.y = Math.PI;
       root.add(w);
@@ -3845,53 +4813,57 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     skylineGroup.add(rg);
   };
 
-  // --- True 3D Ray-Marched Interior Mapping Window Materials for All 4 Skyscrapers ---
+  // --- True 3D Ray-Marched Open-Plan Interior Mapping Window Materials for All 4 Skyscrapers ---
   const createTowerWindowMat = (
     opts: InteriorMappingShaderOptions
   ): THREE.MeshStandardMaterial => {
     const mat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      emissive: new THREE.Color('#fff3e0'),
-      emissiveIntensity: 1.28,
-      roughness: 0.12,
-      metalness: 0.35
+      emissive: new THREE.Color('#fff7eb'),
+      emissiveIntensity: 1.24,
+      roughness: 0.1,
+      metalness: 0.34
     });
     attachInteriorMappingShader(mat, opts);
-    moodTargets.push({ mat, midnight: 1.28, dusk: 0.9, morning: 0.04 });
+    moodTargets.push({ mat, midnight: 1.24, dusk: 0.88, morning: 0.04 });
     return mat;
   };
 
   const tower1WinMat = createTowerWindowMat({
     seed: 10107,
-    warmBias: 0.62,
+    warmBias: 0.38,
     bayW: 1.46,
     topFloor: 7,
     hasCrownPenthouse: true,
-    roomDepth: 3.5,
+    roomDepth: 4.85,
+    typology: 'office',
     palette: 'obsidian'
   });
   const tower2WinMat = createTowerWindowMat({
     seed: 20219,
-    warmBias: 0.48,
+    warmBias: 0.86,
     bayW: 1.46,
     topFloor: 7,
-    roomDepth: 3.4,
+    roomDepth: 4.35,
+    typology: 'residential',
     palette: 'steel'
   });
   const tower3WinMat = createTowerWindowMat({
     seed: 30341,
-    warmBias: 0.74,
+    warmBias: 0.66,
     bayW: 1.45,
     topFloor: 6,
-    roomDepth: 3.4,
+    roomDepth: 4.55,
+    typology: 'gallery_studio',
     palette: 'bronze'
   });
   const tower4WinMat = createTowerWindowMat({
     seed: 40483,
-    warmBias: 0.80,
+    warmBias: 0.88,
     bayW: 1.48,
     topFloor: 5,
-    roomDepth: 3.35,
+    roomDepth: 4.25,
+    typology: 'boutique_loft',
     palette: 'bronze'
   });
 
@@ -6634,19 +7606,230 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   group.add(steamWispsGroup);
 
   // ==========================================================================
-  // 5. 3-LAYER REAL RAIN PHYSICS (420 STREAKS + 64 BALLISTIC SPLASHES + 32 RIPPLES + 28 GLASS STREAKS)
+  // 5. 5-LAYER OPTICAL RAIN & WATER DROPLET PHYSICS (v4.1):
+  //    - 520 Optical Tapered Motion-Blur Raindrop Filaments (crossed dual-ribbons)
+  //    - 84 Refractive Micro-Bead Droplet Bounces + 48 Crown-Splash Impact Coronas
+  //    - 96 Multi-Harmonic Concentric Capillary Puddle Ripples (0.13m..0.29m, zero thick white O-rings!)
+  //    - 32 Gravity-Accelerated Canopy Edge Water Drips + Sidewalk Impact Splash Rings
+  //    - 44 Optical Beaded Meniscus Raindrop Trails trickling down AURA CLUB Curtain Glass
   // ==========================================================================
   const rainRand = seededRandom(88997);
 
-  // --- LAYER 1: 420 Slanted Wind-Driven Falling Rain Streaks (strictly excludes gym interior!) ---
-  const RAIN_COUNT = 420;
-  const rainGeo = new THREE.CylinderGeometry(0.0042, 0.0042, 0.82, 4, 1, true);
+  /** Builds a crossed 2-plane quad geometry so slender rain filaments/beads render cleanly from ALL angles */
+  const createCrossedRibbonGeometry = (w: number, h: number): THREE.BufferGeometry => {
+    const hw = w * 0.5;
+    const hh = h * 0.5;
+    const pos = new Float32Array([
+      // Plane A (XY)
+      -hw, -hh, 0, hw, -hh, 0, -hw, hh, 0, hw, hh, 0,
+      // Plane B (ZY)
+      0, -hh, -hw, 0, -hh, hw, 0, hh, -hw, 0, hh, hw
+    ]);
+    const uvs = new Float32Array([
+      0, 0, 1, 0, 0, 1, 1, 1,
+      0, 0, 1, 0, 0, 1, 1, 1
+    ]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex([0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6]);
+    return geo;
+  };
+
+  /** Optical motion-blurred raindrop filament texture: bright condensed droplet tip + gossamer tail */
+  const createRainFilamentTexture = (): THREE.CanvasTexture => {
+    const [c, ctx] = makeCanvas(64, 256);
+    const img = ctx.createImageData(64, 256);
+    const d = img.data;
+    for (let y = 0; y < 256; y++) {
+      // Canvas y = 0 is top (uv.y = 1 tail), y = 255 is bottom (uv.y = 0 condensed droplet head)
+      const v = 1.0 - y / 255; // 0 = bottom head, 1 = top tail
+      const headBulge = Math.exp(-Math.pow((v - 0.065) / 0.048, 2));
+      const streakTail = Math.pow(Math.max(0, 1.0 - v), 1.85) * THREE.MathUtils.smoothstep(v, 0.0, 0.06);
+      const halfSpan = 0.20 + 0.16 * headBulge;
+      for (let x = 0; x < 64; x++) {
+        const u = Math.abs((x / 63) * 2.0 - 1.0);
+        const radFalloff = Math.exp(-Math.pow(u / halfSpan, 2.2));
+        const lum = Math.min(1.0, (headBulge * 0.96 + streakTail * 0.54) * radFalloff);
+        const idx = (y * 64 + x) * 4;
+        d[idx] = Math.round(215 + 40 * headBulge);
+        d[idx + 1] = Math.round(236 + 19 * headBulge);
+        d[idx + 2] = 255;
+        d[idx + 3] = Math.round(lum * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  /** 512x512 multi-harmonic concentric capillary raindrop-ripple texture (3 razor-thin damped wave crests!) */
+  const createCapillaryRippleTexture = (): THREE.CanvasTexture => {
+    const S = 512;
+    const [c, ctx] = makeCanvas(S, S);
+    const img = ctx.createImageData(S, S);
+    const d = img.data;
+    const half = S * 0.5;
+
+    for (let y = 0; y < S; y++) {
+      const dy = (y - half + 0.5) / half;
+      for (let x = 0; x < S; x++) {
+        const dx = (x - half + 0.5) / half;
+        const r = Math.hypot(dx, dy);
+        const idx = (y * S + x) * 4;
+        if (r > 1.0 || r < 0.10) {
+          d[idx + 3] = 0;
+          continue;
+        }
+        // 3 concentric capillary wave crests: crisp primary front + 2 inner damped harmonic rings
+        const ring1 = Math.exp(-Math.pow((r - 0.91) / 0.026, 2)) * 0.95;
+        const ring2 = Math.exp(-Math.pow((r - 0.69) / 0.023, 2)) * 0.54;
+        const ring3 = Math.exp(-Math.pow((r - 0.47) / 0.021, 2)) * 0.26;
+        // Grazing specular azimuth highlight (catches streetlight reflection more strongly along diagonal axis)
+        const ang = Math.atan2(dy, dx);
+        const specAzimuth = 0.56 + 0.44 * Math.pow(Math.cos(ang - 0.65), 2);
+        const edgeSafe = THREE.MathUtils.smoothstep(r, 1.0, 0.955);
+        const a = Math.min(1.0, (ring1 + ring2 + ring3) * specAzimuth * edgeSafe);
+
+        d[idx] = 212;
+        d[idx + 1] = 234;
+        d[idx + 2] = 255;
+        d[idx + 3] = Math.round(a * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  };
+
+  /** 128x128 delicate raindrop impact crown-splash corona texture (fine micro-droplet crown rim + soft center glint) */
+  const createCrownSplashTexture = (): THREE.CanvasTexture => {
+    const S = 128;
+    const [c, ctx] = makeCanvas(S, S);
+    ctx.clearRect(0, 0, S, S);
+    const half = S * 0.5;
+
+    const coreGr = ctx.createRadialGradient(half, half, 1, half, half, half * 0.88);
+    coreGr.addColorStop(0.0, 'rgba(240, 250, 255, 0.55)');
+    coreGr.addColorStop(0.28, 'rgba(210, 236, 255, 0.08)');
+    coreGr.addColorStop(0.68, 'rgba(235, 248, 255, 0.42)');
+    coreGr.addColorStop(0.84, 'rgba(200, 228, 255, 0.0)');
+    ctx.fillStyle = coreGr;
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 11 tiny refractive crown-rim bead pearls around impact perimeter
+    for (let k = 0; k < 11; k++) {
+      const a = (k / 11) * Math.PI * 2 + 0.23;
+      const rr = half * (0.68 + (k % 2) * 0.05);
+      const bx = half + Math.cos(a) * rr;
+      const by = half + Math.sin(a) * rr;
+      const bg = ctx.createRadialGradient(bx, by, 0.4, bx, by, 4.2);
+      bg.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      bg.addColorStop(1, 'rgba(205, 234, 255, 0.0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  /** 64x64 refractive water micro-bead texture (caustic specular core + translucent meniscus rim) */
+  const createMicroBeadTexture = (): THREE.CanvasTexture => {
+    const [c, ctx] = makeCanvas(64, 64);
+    ctx.clearRect(0, 0, 64, 64);
+    const gr = ctx.createRadialGradient(29, 26, 1.5, 32, 32, 28);
+    gr.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+    gr.addColorStop(0.28, 'rgba(224, 242, 255, 0.72)');
+    gr.addColorStop(0.66, 'rgba(186, 218, 255, 0.24)');
+    gr.addColorStop(1.0, 'rgba(170, 210, 255, 0.0)');
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(32, 32, 28, 0, Math.PI * 2);
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  /** 64x256 beaded window-glass raindrop trail texture (convex refractive meniscus head + micro-bead wake) */
+  const createBeadedGlassStreakTexture = (): THREE.CanvasTexture => {
+    const [c, ctx] = makeCanvas(64, 256);
+    ctx.clearRect(0, 0, 64, 256);
+
+    // Faint wet capillary wake trail above droplet head
+    const wake = ctx.createLinearGradient(0, 12, 0, 232);
+    wake.addColorStop(0.0, 'rgba(210, 234, 255, 0.0)');
+    wake.addColorStop(0.55, 'rgba(215, 238, 255, 0.16)');
+    wake.addColorStop(1.0, 'rgba(235, 248, 255, 0.48)');
+    ctx.fillStyle = wake;
+    ctx.fillRect(26, 12, 12, 222);
+
+    // Intermittent tiny residual micro-beads left behind along glass wake
+    for (const [by, br, alpha] of [
+      [182, 6.5, 0.62],
+      [134, 5.2, 0.48],
+      [88, 4.4, 0.34],
+      [48, 3.6, 0.22]
+    ]) {
+      const bGr = ctx.createRadialGradient(31, by - 1, 0.5, 32, by, br);
+      bGr.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+      bGr.addColorStop(1, 'rgba(205, 232, 255, 0.0)');
+      ctx.fillStyle = bGr;
+      ctx.beginPath();
+      ctx.arc(32, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Primary bright teardrop meniscus head at bottom (y = 236)
+    const headGr = ctx.createRadialGradient(30, 233, 1.2, 32, 236, 16);
+    headGr.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+    headGr.addColorStop(0.38, 'rgba(225, 242, 255, 0.72)');
+    headGr.addColorStop(0.75, 'rgba(195, 225, 255, 0.22)');
+    headGr.addColorStop(1.0, 'rgba(185, 220, 255, 0.0)');
+    ctx.fillStyle = headGr;
+    ctx.beginPath();
+    ctx.arc(32, 236, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  /** Sculpted 3D teardrop water-droplet geometry for physical canopy edge drips */
+  const createTeardropBeadGeometry = (): THREE.BufferGeometry => {
+    const pts: THREE.Vector2[] = [];
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12; // 0 = bottom rounded belly, 1 = upper pinched teardrop apex
+      const y = (t - 0.36) * 0.036;
+      const r = Math.sin(Math.pow(t, 0.68) * Math.PI) * (1.0 - t * 0.42) * 0.0095;
+      pts.push(new THREE.Vector2(Math.max(0.0004, r), y));
+    }
+    return new THREE.LatheGeometry(pts, 10);
+  };
+
+  const capillaryRippleTex = createCapillaryRippleTexture();
+
+  // --- LAYER 1: 520 Optical Slanted Falling Raindrop Filaments (strictly excludes gym interior!) ---
+  const RAIN_COUNT = 520;
+  const rainGeo = createCrossedRibbonGeometry(0.015, 0.76);
   const rainMat = new THREE.MeshBasicMaterial({
-    color: '#cce4ff',
+    map: createRainFilamentTexture(),
+    color: '#d8ecff',
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.42,
     blending: THREE.AdditiveBlending,
-    depthWrite: false
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
   const rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, RAIN_COUNT);
   rainMesh.frustumCulled = false;
@@ -6667,32 +7850,51 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     const rz = OUT_MIN_Z + 0.5 + rainRand() * (OUTER_D - 1.0);
     // Strictly reset above gym roof (y = 4.95) over interior so ZERO rain ever enters AURA CLUB!
     const overGym = rx > -10.1 && rx < 10.1 && rz > -7.3 && rz < 5.5;
-    const minY = overGym ? 4.95 : 0.12;
+    const minY = overGym ? 4.95 : 0.10;
     const maxY = 26.0;
     rainStreaks.push({
       x: rx,
       y: minY + rainRand() * (maxY - minY),
       z: rz,
-      speed: 13.5 + rainRand() * 6.5,
-      lenScale: 0.72 + rainRand() * 0.62,
+      speed: 14.0 + rainRand() * 6.8,
+      lenScale: 0.68 + rainRand() * 0.68,
       minY
     });
   }
   group.add(rainMesh);
 
-  // --- LAYER 2: 64 Ballistic Raindrop Micro-Splashes (True Parabolic Gravity Arcs!) ---
-  const SPLASH_COUNT = 64;
-  const splashGeo = new THREE.SphereGeometry(0.024, 5, 4);
+  // --- LAYER 2: 84 Delicate Refractive Micro-Bead Bounces + 48 Surface Crown-Splash Coronas ---
+  const SPLASH_COUNT = 84;
+  const CROWN_COUNT = 48;
+  const splashGeo = createCrossedRibbonGeometry(0.022, 0.026);
   const splashMat = new THREE.MeshBasicMaterial({
-    color: '#ffffff',
+    map: createMicroBeadTexture(),
+    color: '#eef7ff',
     transparent: true,
-    opacity: 0.75,
+    opacity: 0.78,
     blending: THREE.AdditiveBlending,
-    depthWrite: false
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
   const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_COUNT);
   splashMesh.frustumCulled = false;
+  splashMesh.renderOrder = 4;
   splashMesh.layers.set(LAYER_NO_REFLECT);
+
+  const crownGeo = new THREE.PlaneGeometry(1, 1);
+  crownGeo.rotateX(-Math.PI / 2);
+  const crownMat = new THREE.MeshBasicMaterial({
+    map: createCrownSplashTexture(),
+    color: '#e6f3ff',
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const crownMesh = new THREE.InstancedMesh(crownGeo, crownMat, CROWN_COUNT);
+  crownMesh.frustumCulled = false;
+  crownMesh.renderOrder = 4;
+  crownMesh.layers.set(LAYER_NO_REFLECT);
 
   interface BallisticSplash {
     x0: number;
@@ -6707,47 +7909,53 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   const splashes: BallisticSplash[] = [];
 
   const resetSplash = (s: BallisticSplash, randomAge: boolean) => {
-    // 14 splashes bounce directly off the sleek roof & hood of the parked GT Sports Coupe!
-    const onCoupe = rainRand() < 0.22;
-    if (onCoupe) {
-      s.x0 = -2.3 + rainRand() * 3.1;
-      s.z0 = 10.4 + rainRand() * 1.5;
-      s.y0 = s.x0 > 0.2 ? 0.66 : 1.15;
+    const roll = rainRand();
+    if (roll < 0.22) {
+      // Bounce delicately off the sculpted hood & panoramic roof of the parked GT Sports Coupe!
+      s.x0 = -2.2 + rainRand() * 3.0;
+      s.z0 = 10.45 + rainRand() * 1.4;
+      s.y0 = s.x0 > 0.15 ? 0.65 : 1.15;
+    } else if (roll < 0.36) {
+      // Wet granite sidewalk & crosswalk curb splashes
+      s.x0 = -10.5 + rainRand() * 21.0;
+      s.z0 = 7.2 + rainRand() * 2.4;
+      s.y0 = SIDEWALK_Y + 0.008;
     } else {
       const p = CURATED_PUDDLES[Math.floor(rainRand() * CURATED_PUDDLES.length)];
       const ang = rainRand() * Math.PI * 2;
-      const r = rainRand() * 0.8;
+      const r = Math.sqrt(rainRand()) * 0.76;
       s.x0 = p.x + Math.cos(ang) * p.rx * r;
       s.z0 = p.z + Math.sin(ang) * p.rz * r;
-      s.y0 = ROAD_ASPHALT_Y + 0.015;
+      s.y0 = ROAD_ASPHALT_Y + 0.012;
     }
     const dir = rainRand() * Math.PI * 2;
-    const hSpeed = 0.25 + rainRand() * 0.65;
+    const hSpeed = 0.14 + rainRand() * 0.36;
     s.vx = Math.cos(dir) * hSpeed;
     s.vz = Math.sin(dir) * hSpeed;
-    s.vy0 = 1.25 + rainRand() * 1.15;
-    s.lifetime = (2.0 * s.vy0) / 9.81; // Exact parabolic flight duration back to y0!
+    s.vy0 = 0.66 + rainRand() * 0.58; // True delicate 2.2cm..7.2cm raindrop bounce height!
+    s.lifetime = (2.0 * s.vy0) / 9.81;
     s.age = randomAge ? rainRand() * s.lifetime : 0;
   };
 
   for (let i = 0; i < SPLASH_COUNT; i++) {
-    const sp: BallisticSplash = { x0: 0, y0: 0, z0: 0, vx: 0, vy0: 1.5, vz: 0, age: 0, lifetime: 0.3 };
+    const sp: BallisticSplash = { x0: 0, y0: 0, z0: 0, vx: 0, vy0: 0.9, vz: 0, age: 0, lifetime: 0.2 };
     resetSplash(sp, true);
     splashes.push(sp);
   }
   group.add(splashMesh);
+  group.add(crownMesh);
 
-  // --- LAYER 3A: 32 Concentric Expanding Puddle Ripple Rings ---
-  const RIPPLE_COUNT = 32;
-  const rippleGeo = new THREE.RingGeometry(0.78, 1.0, 26);
+  // --- LAYER 3A: 96 Multi-Harmonic Concentric Capillary Puddle Ripples (0.13m..0.29m radius) ---
+  const RIPPLE_COUNT = 96;
+  const rippleGeo = new THREE.PlaneGeometry(2, 2);
   rippleGeo.rotateX(-Math.PI / 2);
   const rippleMat = new THREE.MeshBasicMaterial({
-    color: '#c8defa',
+    map: capillaryRippleTex,
+    color: '#d2e6ff',
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.36,
     blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide
+    depthWrite: false
   });
   const rippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, RIPPLE_COUNT);
   rippleMesh.frustumCulled = false;
@@ -6758,24 +7966,100 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   for (let i = 0; i < RIPPLE_COUNT; i++) {
     const p = CURATED_PUDDLES[i % CURATED_PUDDLES.length];
     const ang = rainRand() * Math.PI * 2;
-    const radFrac = 0.12 + rainRand() * 0.52;
+    const radFrac = Math.sqrt(rainRand()) * 0.68;
     rippleSpots.push({
       x: p.x + Math.cos(ang) * p.rx * radFrac,
       z: p.z + Math.sin(ang) * p.rz * radFrac,
       phase: rainRand(),
-      speed: 0.54 + rainRand() * 0.24,
-      maxR: 0.42 + rainRand() * 0.26
+      speed: 0.68 + rainRand() * 0.44,
+      maxR: 0.13 + rainRand() * 0.16
     });
   }
   group.add(rippleMesh);
 
-  // --- LAYER 3B: 28 Subtle Exterior Glass Raindrop Streaks on AURA CLUB South (z=5.23) & East (x=9.83) Glass ---
-  const GLASS_STREAK_COUNT = 28;
-  const glassStreakGeo = new THREE.PlaneGeometry(0.014, 0.28);
-  const glassStreakMat = new THREE.MeshBasicMaterial({
-    color: '#d8ecff',
+  // --- LAYER 3B: 32 Gravity-Accelerated Canopy Edge Water Drips + Pavement Splash Micro-Rings ---
+  const CANOPY_DRIP_COUNT = 32;
+  const canopyDripGeo = createTeardropBeadGeometry();
+  const canopyDripMat = new THREE.MeshBasicMaterial({
+    color: '#e8f5ff',
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const canopyDripMesh = new THREE.InstancedMesh(canopyDripGeo, canopyDripMat, CANOPY_DRIP_COUNT);
+  canopyDripMesh.frustumCulled = false;
+  canopyDripMesh.renderOrder = 5;
+  canopyDripMesh.layers.set(LAYER_NO_REFLECT);
+
+  const canopyDripRingMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, CANOPY_DRIP_COUNT);
+  canopyDripRingMesh.frustumCulled = false;
+  canopyDripRingMesh.renderOrder = 4;
+  canopyDripRingMesh.layers.set(LAYER_NO_REFLECT);
+
+  interface CanopyDripState {
+    x: number;
+    z: number;
+    yLip: number;
+    yGround: number;
+    swellDur: number;
+    fallDur: number;
+    ringDur: number;
+    cycleDur: number;
+    age: number;
+  }
+  const canopyDrips: CanopyDripState[] = [];
+  for (let i = 0; i < CANOPY_DRIP_COUNT; i++) {
+    let dx: number;
+    let dz: number;
+    let yGround: number;
+    if (i < 12) {
+      // AURA CLUB South cantilevered steel entrance canopy brass drip lip (z = 6.50, x ∈ [-8.28, -4.72])
+      dx = -8.28 + ((i + 0.2 + rainRand() * 0.6) / 12) * 3.56;
+      dz = 6.50 + (rainRand() - 0.5) * 0.02;
+      yGround = 0.012;
+    } else if (i < 24) {
+      // KINETIC ROASTERY South cantilevered canopy drip lip (z = 9.13, x ∈ [-20.8, -13.0])
+      const j = i - 12;
+      dx = -20.8 + ((j + 0.2 + rainRand() * 0.6) / 12) * 7.8;
+      dz = 9.13 + (rainRand() - 0.5) * 0.02;
+      yGround = SIDEWALK_Y + 0.008;
+    } else {
+      // NOIR GALLERY East cantilevered canopy drip lip (x = 11.93, z ∈ [-14.6, -10.4])
+      const j = i - 24;
+      dx = 11.93 + (rainRand() - 0.5) * 0.02;
+      dz = -14.6 + ((j + 0.2 + rainRand() * 0.6) / 8) * 4.2;
+      yGround = SIDEWALK_Y + 0.008;
+    }
+    const yLip = 3.102;
+    const swellDur = 0.36 + rainRand() * 0.34;
+    const fallDur = Math.sqrt((2.0 * (yLip - yGround)) / 9.81); // Exact free-fall t = sqrt(2h/g) ≈ 0.795s!
+    const ringDur = 0.34;
+    const pauseDur = 0.12 + rainRand() * 0.42;
+    const cycleDur = swellDur + fallDur + ringDur + pauseDur;
+    canopyDrips.push({
+      x: dx,
+      z: dz,
+      yLip,
+      yGround,
+      swellDur,
+      fallDur,
+      ringDur,
+      cycleDur,
+      age: rainRand() * cycleDur
+    });
+  }
+  group.add(canopyDripMesh);
+  group.add(canopyDripRingMesh);
+
+  // --- LAYER 3C: 44 Optical Beaded Meniscus Raindrop Trails on AURA CLUB South (z=5.23) & East (x=9.83) Glass ---
+  const GLASS_STREAK_COUNT = 44;
+  const glassStreakGeo = new THREE.PlaneGeometry(0.024, 0.30);
+  const glassStreakMat = new THREE.MeshBasicMaterial({
+    map: createBeadedGlassStreakTexture(),
+    color: '#e2f2ff',
+    transparent: true,
+    opacity: 0.46,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide
@@ -6818,25 +8102,25 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   ];
 
   for (let i = 0; i < GLASS_STREAK_COUNT; i++) {
-    if (i < 18) {
+    if (i < 28) {
       const bay = southGlassBays[i % southGlassBays.length];
       glassStreaks.push({
         wall: 'south',
         coord: bay[0] + rainRand() * (bay[1] - bay[0]),
         y: 0.26 + rainRand() * 2.74, // Stays strictly inside lower floor-to-ceiling glass below y=3.22 transom!
-        speed: 0.22 + rainRand() * 0.24,
+        speed: 0.18 + rainRand() * 0.22,
         phase: rainRand() * Math.PI * 2,
-        lenScale: 0.7 + rainRand() * 0.85
+        lenScale: 0.68 + rainRand() * 0.78
       });
     } else {
-      const bay = eastGlassBays[(i - 18) % eastGlassBays.length];
+      const bay = eastGlassBays[(i - 28) % eastGlassBays.length];
       glassStreaks.push({
         wall: 'east',
         coord: bay[0] + rainRand() * (bay[1] - bay[0]),
         y: 0.26 + rainRand() * 2.74,
-        speed: 0.22 + rainRand() * 0.24,
+        speed: 0.18 + rainRand() * 0.22,
         phase: rainRand() * Math.PI * 2,
-        lenScale: 0.7 + rainRand() * 0.85
+        lenScale: 0.68 + rainRand() * 0.78
       });
     }
   }
@@ -6873,12 +8157,18 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       rainVisible = true;
       rainMesh.visible = true;
       splashMesh.visible = true;
+      crownMesh.visible = true;
       rippleMesh.visible = true;
+      canopyDripMesh.visible = true;
+      canopyDripRingMesh.visible = true;
       glassStreakMesh.visible = true;
-      rainMat.opacity = 0.34;
-      splashMat.opacity = 0.75;
-      glassStreakMat.opacity = 0.34;
-      rippleIntensity = 0.85;
+      rainMat.opacity = 0.42;
+      splashMat.opacity = 0.78;
+      crownMat.opacity = 0.62;
+      rippleMat.opacity = 0.36;
+      canopyDripMat.opacity = 0.82;
+      glassStreakMat.opacity = 0.46;
+      rippleIntensity = 0.88;
       if (refRipple) refRipple.value = 0.92;
 
       steamBaseOpacity = 0.22;
@@ -6905,12 +8195,18 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       rainVisible = true;
       rainMesh.visible = true;
       splashMesh.visible = true;
+      crownMesh.visible = true;
       rippleMesh.visible = true;
+      canopyDripMesh.visible = true;
+      canopyDripRingMesh.visible = true;
       glassStreakMesh.visible = true;
-      rainMat.opacity = 0.2;
-      splashMat.opacity = 0.54;
-      glassStreakMat.opacity = 0.22;
-      rippleIntensity = 0.56;
+      rainMat.opacity = 0.26;
+      splashMat.opacity = 0.56;
+      crownMat.opacity = 0.46;
+      rippleMat.opacity = 0.26;
+      canopyDripMat.opacity = 0.68;
+      glassStreakMat.opacity = 0.30;
+      rippleIntensity = 0.60;
       if (refRipple) refRipple.value = 0.58;
 
       steamBaseOpacity = 0.19;
@@ -6938,7 +8234,10 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       rainVisible = false;
       rainMesh.visible = false;
       splashMesh.visible = false;
+      crownMesh.visible = false;
       rippleMesh.visible = false;
+      canopyDripMesh.visible = false;
+      canopyDripRingMesh.visible = false;
       glassStreakMesh.visible = false;
       rippleIntensity = 0;
       if (refRipple) refRipple.value = 0.0;
@@ -7153,9 +8452,9 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     suvVehicle.root.position.z = suvVehicle.pos;
     suvVehicle.root.scale.setScalar(edgeFadeScale(suvVehicle.pos, 15.0, 17.05));
 
-    // 5. 3-Layer Real Rain Physics (Streaks + Ballistic Splashes + Puddle Ripples + Exterior Glass Streaks)
+    // 5. 5-Layer Optical Rain & Water Droplet Physics (Filaments + Micro-Beads + Crown Coronas + Capillary Ripples + Canopy Drips + Glass Trails)
     if (rainVisible) {
-      // Layer 1: 420 Slanted falling rain streaks
+      // Layer 1: 520 Optical tapered raindrop filaments
       const windDriftX = -1.05;
       const windTiltZ = 0.072;
       for (let i = 0; i < RAIN_COUNT; i++) {
@@ -7176,7 +8475,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       }
       rainMesh.instanceMatrix.needsUpdate = true;
 
-      // Layer 2: 64 Ballistic Micro-Splashes obeying true parabolic gravity y = y0 + v0*t - 0.5*g*t^2
+      // Layer 2: 84 Refractive Micro-Bead Bounces + 48 Surface Crown-Splash Coronas
       for (let i = 0; i < SPLASH_COUNT; i++) {
         const sp = splashes[i];
         sp.age += safeDt;
@@ -7193,38 +8492,111 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
 
         tmpDummy.position.set(px, Math.max(sp.y0, py), pz);
         tmpDummy.rotation.set(0, 0, 0);
-        tmpDummy.scale.set(0.8 * sScale, (1.0 + Math.abs(vyNow) * 0.55) * sScale, 0.8 * sScale);
+        tmpDummy.scale.set(0.75 * sScale, (0.9 + Math.abs(vyNow) * 0.42) * sScale, 0.75 * sScale);
         tmpDummy.updateMatrix();
         splashMesh.setMatrixAt(i, tmpDummy.matrix);
         splashMesh.setColorAt(
           i,
-          tmpColor.setRGB(0.75 * sScale, 0.88 * sScale, 1.0 * sScale)
+          tmpColor.setRGB(0.80 * sScale, 0.90 * sScale, 1.0 * sScale)
         );
+
+        // First 48 impacts also flash a crisp 11-pearl surface crown-splash corona at (x0, y0, z0)!
+        if (i < CROWN_COUNT) {
+          const crownProg = THREE.MathUtils.clamp(t / 0.145, 0, 1);
+          const crownAlive = crownProg < 1.0 ? Math.sin(crownProg * Math.PI) : 0.0;
+          const crownDiameter = 0.042 + crownProg * 0.072;
+          tmpDummy.position.set(sp.x0, sp.y0 + 0.003, sp.z0);
+          tmpDummy.rotation.set(0, (i * 1.13) % (Math.PI * 2), 0);
+          const cs = crownAlive > 0.005 ? crownDiameter : 0.0001;
+          tmpDummy.scale.set(cs, 1, cs);
+          tmpDummy.updateMatrix();
+          crownMesh.setMatrixAt(i, tmpDummy.matrix);
+          crownMesh.setColorAt(
+            i,
+            tmpColor.setRGB(0.78 * crownAlive, 0.90 * crownAlive, 1.0 * crownAlive)
+          );
+        }
       }
       splashMesh.instanceMatrix.needsUpdate = true;
       if (splashMesh.instanceColor) splashMesh.instanceColor.needsUpdate = true;
+      crownMesh.instanceMatrix.needsUpdate = true;
+      if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
 
-      // Layer 3A: 32 Concentric Puddle Ripples
+      // Layer 3A: 96 Multi-Harmonic Concentric Capillary Puddle Ripples (0.13m..0.29m)
       for (let i = 0; i < RIPPLE_COUNT; i++) {
         const spot = rippleSpots[i];
         const p = (spot.phase + elapsed * spot.speed) % 1.0;
-        const r = 0.05 + p * spot.maxR;
-        const fade = Math.sin(p * Math.PI) * (1.0 - p * 0.45) * rippleIntensity;
+        const r = 0.025 + Math.pow(p, 0.78) * spot.maxR;
+        const fade = Math.sin(p * Math.PI) * Math.pow(1.0 - p, 0.55) * rippleIntensity;
         tmpDummy.position.set(spot.x, ROAD_RIPPLE_Y, spot.z);
-        tmpDummy.rotation.set(0, 0, 0);
+        tmpDummy.rotation.set(0, (i * 0.73) % (Math.PI * 2), 0);
         tmpDummy.scale.set(r, 1, r);
         tmpDummy.updateMatrix();
         rippleMesh.setMatrixAt(i, tmpDummy.matrix);
-        rippleMesh.setColorAt(i, tmpColor.setRGB(0.68 * fade, 0.84 * fade, 1.0 * fade));
+        rippleMesh.setColorAt(i, tmpColor.setRGB(0.74 * fade, 0.88 * fade, 1.0 * fade));
       }
       rippleMesh.instanceMatrix.needsUpdate = true;
       if (rippleMesh.instanceColor) rippleMesh.instanceColor.needsUpdate = true;
 
-      // Layer 3B: 28 Subtle Vertical Raindrop Streaks sliding slowly down AURA CLUB's South & East Glass
+      // Layer 3B: 32 Physical Canopy Edge Water Drips (Pendant Swell -> 9.81 m/s^2 Free-Fall -> Pavement Splash Ring!)
+      for (let i = 0; i < CANOPY_DRIP_COUNT; i++) {
+        const cd = canopyDrips[i];
+        cd.age = (cd.age + safeDt) % cd.cycleDur;
+        const t = cd.age;
+
+        let dropY = cd.yLip;
+        let dropSX = 0.0001;
+        let dropSY = 0.0001;
+        let ringScale = 0.0001;
+        let ringFade = 0.0;
+
+        if (t < cd.swellDur) {
+          // Stage 1: Pendant teardrop swelling underneath canopy brass drip edge
+          const sp = t / cd.swellDur;
+          const grow = 0.35 + 0.65 * (sp * sp * (3 - 2 * sp));
+          dropY = cd.yLip - 0.012 * grow;
+          dropSX = grow;
+          dropSY = grow * (0.9 + 0.35 * sp);
+        } else if (t < cd.swellDur + cd.fallDur) {
+          // Stage 2: Gravity-accelerated free fall y = yLip - 0.5 * g * dt^2
+          const tf = t - cd.swellDur;
+          const vFall = 9.81 * tf;
+          dropY = Math.max(cd.yGround, cd.yLip - 0.5 * 9.81 * tf * tf);
+          dropSX = 0.84;
+          dropSY = 1.0 + vFall * 0.24;
+        } else if (t < cd.swellDur + cd.fallDur + cd.ringDur) {
+          // Stage 3: Expanding concentric capillary splash ring on wet terrace / sidewalk
+          const tr = (t - cd.swellDur - cd.fallDur) / cd.ringDur;
+          ringScale = 0.022 + Math.pow(tr, 0.72) * 0.135;
+          ringFade = Math.sin(tr * Math.PI) * (1.0 - tr * 0.4) * rippleIntensity;
+        }
+
+        tmpDummy.position.set(cd.x, dropY, cd.z);
+        tmpDummy.rotation.set(0, 0, 0);
+        tmpDummy.scale.set(dropSX, dropSY, dropSX);
+        tmpDummy.updateMatrix();
+        canopyDripMesh.setMatrixAt(i, tmpDummy.matrix);
+
+        tmpDummy.position.set(cd.x, cd.yGround + 0.004, cd.z);
+        tmpDummy.rotation.set(0, i * 0.9, 0);
+        tmpDummy.scale.set(ringScale, 1, ringScale);
+        tmpDummy.updateMatrix();
+        canopyDripRingMesh.setMatrixAt(i, tmpDummy.matrix);
+        canopyDripRingMesh.setColorAt(
+          i,
+          tmpColor.setRGB(0.76 * ringFade, 0.89 * ringFade, 1.0 * ringFade)
+        );
+      }
+      canopyDripMesh.instanceMatrix.needsUpdate = true;
+      canopyDripRingMesh.instanceMatrix.needsUpdate = true;
+      if (canopyDripRingMesh.instanceColor) canopyDripRingMesh.instanceColor.needsUpdate = true;
+
+      // Layer 3C: 44 Optical Beaded Raindrop Trails sliding down AURA CLUB's South & East Glass
       for (let i = 0; i < GLASS_STREAK_COUNT; i++) {
         const gs = glassStreaks[i];
-        // Realistic stick-slip droplet trickle speed variation
-        const trickle = 0.55 + 0.45 * Math.sin(elapsed * 3.1 + gs.phase);
+        // Realistic stick-slip meniscus trickle velocity modulation
+        const pulse = Math.sin(elapsed * 2.8 + gs.phase);
+        const trickle = 0.25 + 0.75 * Math.pow(Math.max(0, 0.5 + 0.5 * pulse), 2.2);
         gs.y -= gs.speed * trickle * safeDt;
         if (gs.y < 0.22) {
           gs.y = 3.02;

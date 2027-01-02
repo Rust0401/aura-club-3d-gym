@@ -1641,16 +1641,16 @@ export function buildLounge(ctx: SceneContext): void {
     loungeGroup.add(coolerGroup);
 
     ctx.registerCollider({
-      minX: LAYOUT.proteinCooler.x - cw / 2 - 0.04,
-      maxX: LAYOUT.proteinCooler.x + cw / 2 + 0.04,
-      minZ: LAYOUT.proteinCooler.z - cd / 2 - 0.04,
-      maxZ: LAYOUT.proteinCooler.z + cd / 2 + 0.06
+      minX: LAYOUT.proteinCooler.x - cd / 2 - 0.04,
+      maxX: LAYOUT.proteinCooler.x + cd / 2 + 0.06,
+      minZ: LAYOUT.proteinCooler.z - cw / 2 - 0.04,
+      maxZ: LAYOUT.proteinCooler.z + cw / 2 + 0.04
     });
     ctx.registerAO({
       x: LAYOUT.proteinCooler.x,
       z: LAYOUT.proteinCooler.z,
-      w: cw + 0.14,
-      d: cd + 0.14,
+      w: cd + 0.16,
+      d: cw + 0.14,
       strength: 0.65,
       blur: 16
     });
@@ -1667,11 +1667,11 @@ export function buildLounge(ctx: SceneContext): void {
     ctx.registerInteractive({
       id: 'protein-cooler',
       name: '4.0°C 智能蛋白冷饮柜',
-      zone: '入口接待区',
-      description: '四层陈列 36 瓶冷压果蔬汁、电解质饮品与低糖蛋白饮，玻璃柜门支持 95° 顺滑开启。',
+      zone: '更衣补给区',
+      description: '靠墙嵌入式四层陈列 36 瓶冷压果蔬汁、电解质饮品与低糖蛋白饮，玻璃柜门支持 90° 顺滑开启。',
       object: coolerGroup,
-      focusPosition: new THREE.Vector3(-2.65, 1.44, 1.92),
-      focusTarget: new THREE.Vector3(-4.2, 1.08, 0.85),
+      focusPosition: new THREE.Vector3(-7.42, 1.36, -1.1),
+      focusTarget: new THREE.Vector3(-9.32, 1.06, -1.1),
       getControls: (): EquipmentControl[] => [
         {
           type: 'toggle',
@@ -1958,8 +1958,8 @@ export function buildLounge(ctx: SceneContext): void {
       zone: '更衣补给区',
       description: '12 组嵌入式烟熏胡桃木电子感应储物柜，点击开启 #05 / #08 查看内置皮质训练包、毛巾与摇摇杯。',
       object: lockerGroup,
-      focusPosition: new THREE.Vector3(-7.75, 1.5, 2.25),
-      focusTarget: new THREE.Vector3(-9.32, 1.24, 2.55),
+      focusPosition: new THREE.Vector3(-7.75, 1.5, 2.65),
+      focusTarget: new THREE.Vector3(-9.32, 1.24, 2.95),
       getControls: (): EquipmentControl[] => [
         {
           type: 'toggle',
@@ -2242,8 +2242,8 @@ export function buildLounge(ctx: SceneContext): void {
       zone: '更衣补给区',
       description: '嵌入式拉丝精钢三重过滤冰水补给台与暖光实木冰毛巾格，一键触发 3 秒鲜活冰水注水。',
       object: waterGroup,
-      focusPosition: new THREE.Vector3(-7.75, 1.48, -0.45),
-      focusTarget: new THREE.Vector3(-9.42, 1.35, -0.45),
+      focusPosition: new THREE.Vector3(-7.75, 1.48, 0.24),
+      focusTarget: new THREE.Vector3(-9.42, 1.35, 0.24),
       getControls: (): EquipmentControl[] => [
         { type: 'action', key: 'dispense', label: '接取过滤冰水', primary: true }
       ],
@@ -2693,8 +2693,8 @@ export function buildLounge(ctx: SceneContext): void {
       zone: '智能体测区',
       description: '医用级 8 电极多频人体成分分析仪，启动后投射全息青金扫描光环并生成完整体测报告。',
       object: inBodyGroup,
-      focusPosition: new THREE.Vector3(-7.32, 1.48, -2.05),
-      focusTarget: new THREE.Vector3(-8.88, 1.04, -2.05),
+      focusPosition: new THREE.Vector3(-7.32, 1.48, -2.4),
+      focusTarget: new THREE.Vector3(-8.88, 1.04, -2.4),
       getControls: (): EquipmentControl[] => [
         { type: 'action', key: 'scan', label: '开始体测扫描', primary: true },
         { type: 'action', key: 'reset', label: '重置待机画面' }
