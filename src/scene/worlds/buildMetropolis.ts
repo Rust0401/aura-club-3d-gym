@@ -641,183 +641,589 @@ function createRoadArrowTexture(type: 'straight' | 'straight-right'): THREE.Canv
   return tex;
 }
 
+interface InteriorMappingShaderOptions {
+  seed: number;
+  warmBias: number;
+  bayW: number;
+  topFloor: number;
+  hasCrownPenthouse?: boolean;
+  roomDepth?: number;
+  palette: 'obsidian' | 'bronze' | 'steel';
+}
+
 /**
- * Multi-layered architectural parallax skyscraper window atlas (1024x1024).
- * Exact row = 1 structural story (3.6m: 0.88m spandrel + 2.72m vision glass).
- * Exact col = 1 structural mullion bay (~1.45m), aligning 1:1 with real 3D fins & ledges!
+ * Injects true 3D Ray-Marched Interior Mapping (world-space ray-box intersection) into a
+ * skyscraper MeshStandardMaterial via `onBeforeCompile`.
+ * - Subdivides space into 3D room cells (`vec3(bayW * 2.0, 3.6, bayW * 2.0)`) aligned 1:1 to `PODIUM_H = 4.38m` story lines.
+ * - Intersects the view ray `normalize(vImWorldPos - cameraPosition)` with 3D interior room ceilings,
+ *   back walls, side partition walls, floors (`roomDepth ≈ 3.4m`), and a mid-room 3D furniture/monitor plane.
+ * - Layers crisp exterior curtain-glass Fresnel reflections + diagonal sky/city specular sheen over unlit & lit bays,
+ *   and modulates interior illumination cleanly via `emissive` (`emissiveIntensity`) across midnight, dusk & morning.
  */
-function createParallaxSkyscraperWindowAtlas(
-  seed: number,
-  cols: number,
-  rows: number,
-  warmBias: number,
-  palette: 'obsidian' | 'bronze' | 'steel'
-): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
-  const w = 1024;
-  const h = 1024;
-  const [mc, mctx] = makeCanvas(w, h);
-  const [ec, ectx] = makeCanvas(w, h);
-  const rand = seededRandom(seed);
+function attachInteriorMappingShader(
+  mat: THREE.MeshStandardMaterial,
+  opts: InteriorMappingShaderOptions
+): void {
+  const frameHex =
+    opts.palette === 'bronze' ? '#1c1714' : opts.palette === 'steel' ? '#141922' : '#0e121a';
+  const spandrelHex =
+    opts.palette === 'bronze' ? '#27201c' : opts.palette === 'steel' ? '#1d2432' : '#161b26';
+  const glassHex =
+    opts.palette === 'bronze' ? '#1c222d' : opts.palette === 'steel' ? '#162336' : '#121c2c';
 
-  const frameCol =
-    palette === 'bronze' ? '#1c1816' : palette === 'steel' ? '#151922' : '#0f121a';
-  const spandrelCol =
-    palette === 'bronze' ? '#241f1c' : palette === 'steel' ? '#1d2330' : '#161a24';
+  const frameColor = new THREE.Color(frameHex);
+  const spandrelColor = new THREE.Color(spandrelHex);
+  const glassTint = new THREE.Color(glassHex);
 
-  mctx.fillStyle = frameCol;
-  mctx.fillRect(0, 0, w, h);
-  ectx.fillStyle = '#000000';
-  ectx.fillRect(0, 0, w, h);
+  mat.customProgramCacheKey = () =>
+    `metropolis-interior-map-v4-${opts.seed}-${opts.palette}`;
 
-  const cellW = w / cols;
-  const cellH = h / rows;
-  const spandrelRatio = 0.24; // 0.88m / 3.6m exact architectural spandrel band!
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uImSeed = { value: opts.seed * 0.0137 };
+    shader.uniforms.uImWarmBias = { value: opts.warmBias };
+    shader.uniforms.uImBayW = { value: opts.bayW };
+    shader.uniforms.uImRoomDepth = { value: opts.roomDepth ?? 3.4 };
+    shader.uniforms.uImTopFloor = { value: opts.topFloor };
+    shader.uniforms.uImCrownPenthouse = { value: opts.hasCrownPenthouse ? 1.0 : 0.0 };
+    shader.uniforms.uImFrameColor = { value: frameColor };
+    shader.uniforms.uImSpandrelColor = { value: spandrelColor };
+    shader.uniforms.uImGlassTint = { value: glassTint };
 
-  for (let r = 0; r < rows; r++) {
-    // Row 0 in canvas is TOP of texture (highest floor / penthouse!)
-    const isPenthouse = r < 2;
-    const isExecutive = r >= 2 && r < 4;
-    const floorLitProb = isPenthouse ? 0.86 : isExecutive ? 0.56 : 0.28 + rand() * 0.36;
-    const floorWarm = isPenthouse ? 0.94 : rand() < warmBias ? 0.84 : 0.16;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        varying vec3 vImWorldPos;
+        varying vec3 vImWorldNormal;
+        `
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        /* glsl */ `
+        #include <worldpos_vertex>
+        vImWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        vImWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );
+        `
+      );
 
-    const rowY = r * cellH;
-    const spandrelH = Math.round(cellH * spandrelRatio);
-    const glassY = rowY + Math.round(spandrelH * 0.45);
-    const glassH = cellH - spandrelH;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uImSeed;
+        uniform float uImWarmBias;
+        uniform float uImBayW;
+        uniform float uImRoomDepth;
+        uniform float uImTopFloor;
+        uniform float uImCrownPenthouse;
+        uniform vec3 uImFrameColor;
+        uniform vec3 uImSpandrelColor;
+        uniform vec3 uImGlassTint;
 
-    // Horizontal architectural spandrel band (lines up with 3D floor-slab ledges!)
-    mctx.fillStyle = spandrelCol;
-    mctx.fillRect(0, rowY, w, Math.round(spandrelH * 0.45));
-    mctx.fillRect(0, glassY + glassH, w, spandrelH - Math.round(spandrelH * 0.45));
-    // Subtle metallic drip highlight on spandrel
-    mctx.fillStyle = 'rgba(180, 198, 224, 0.12)';
-    mctx.fillRect(0, rowY + Math.round(spandrelH * 0.45) - 2, w, 2);
+        varying vec3 vImWorldPos;
+        varying vec3 vImWorldNormal;
 
-    // Group office suites horizontally (2-3 adjacent lit bays share a realistic office interior!)
-    let suiteLit = false;
-    let suiteWarm = true;
-    let suiteSpanLeft = 0;
+        float imHash13( vec3 p3 ) {
+          p3 = fract( p3 * 0.1031 );
+          p3 += dot( p3, p3.zyx + 31.32 );
+          return fract( ( p3.x + p3.y ) * p3.z );
+        }
 
-    for (let c = 0; c < cols; c++) {
-      if (suiteSpanLeft <= 0) {
-        suiteLit = rand() < floorLitProb;
-        suiteWarm = rand() < floorWarm;
-        suiteSpanLeft = 1 + Math.floor(rand() * 3);
-      }
-      suiteSpanLeft--;
+        vec3 imHash33( vec3 p3 ) {
+          p3 = fract( p3 * vec3( 0.1031, 0.1030, 0.0973 ) );
+          p3 += dot( p3, p3.yxz + 33.33 );
+          return fract( ( p3.xxy + p3.yxx ) * p3.zyx );
+        }
 
-      const x = c * cellW + 5;
-      const pw = cellW - 10;
-
-      if (suiteLit) {
-        const bright = isPenthouse ? 0.95 : 0.46 + rand() * 0.46;
-        const ceilCol = isPenthouse
-          ? `rgba(255, 232, 178, ${bright})`
-          : suiteWarm
-            ? `rgba(255, 218, 152, ${bright})`
-            : `rgba(186, 224, 255, ${bright * 0.92})`;
-        const backWallCol = isPenthouse
-          ? `rgba(218, 158, 92, ${bright * 0.78})`
-          : suiteWarm
-            ? `rgba(164, 114, 68, ${bright * 0.62})`
-            : `rgba(82, 128, 186, ${bright * 0.56})`;
-        const floorCol = isPenthouse
-          ? `rgba(98, 66, 40, ${bright * 0.7})`
-          : suiteWarm
-            ? `rgba(68, 48, 34, ${bright * 0.62})`
-            : `rgba(38, 58, 86, ${bright * 0.58})`;
-
-        const paintParallaxRoom = (ctx: CanvasRenderingContext2D, isEmissive: boolean) => {
-          // 1) Perspective room interior backdrop (ceiling -> back wall -> floor depth cue)
-          const grad = ctx.createLinearGradient(x, glassY, x, glassY + glassH);
-          grad.addColorStop(0.0, ceilCol);
-          grad.addColorStop(0.24, ceilCol);
-          grad.addColorStop(0.72, backWallCol);
-          grad.addColorStop(1.0, floorCol);
-          ctx.fillStyle = grad;
-          ctx.fillRect(x, glassY, pw, glassH);
-
-          // 2) Perspective acoustic ceiling linear LED troffers receding inward!
-          ctx.fillStyle = suiteWarm ? 'rgba(255,248,228,0.92)' : 'rgba(232,248,255,0.88)';
-          ctx.fillRect(x + pw * 0.14, glassY + 4, pw * 0.72, Math.max(2, glassH * 0.065));
-          ctx.fillStyle = suiteWarm ? 'rgba(255,234,186,0.55)' : 'rgba(196,232,255,0.5)';
-          ctx.fillRect(x + pw * 0.22, glassY + glassH * 0.16, pw * 0.56, Math.max(2, glassH * 0.045));
-
-          // 3) Interior structural column / partition wall depth shadow
-          if (rand() < 0.45) {
-            const colX = x + (rand() < 0.5 ? pw * 0.12 : pw * 0.76);
-            ctx.fillStyle = isEmissive ? 'rgba(0,0,0,0.68)' : 'rgba(16, 18, 26, 0.72)';
-            ctx.fillRect(colX, glassY + glassH * 0.12, pw * 0.12, glassH * 0.88);
+        void imEvaluateFacade(
+          in vec3 P,
+          in vec3 Nraw,
+          in vec3 emissiveScale,
+          out vec3 outAlbedo,
+          out vec3 outEmissive,
+          out float outRoughness,
+          out float outMetalness
+        ) {
+          // Horizontal roof/soffit caps render as satin architectural spandrel metal
+          if ( abs( Nraw.y ) > 0.55 ) {
+            outAlbedo = uImSpandrelColor;
+            outEmissive = vec3( 0.0 );
+            outRoughness = 0.48;
+            outMetalness = 0.74;
+            return;
           }
 
-          // 4) Venetian blinds / roller shade partially pulled down on upper glass
-          if (!isPenthouse && rand() < 0.42) {
-            const blindH = glassH * (0.18 + rand() * 0.26);
-            ctx.fillStyle = isEmissive ? 'rgba(0,0,0,0.64)' : 'rgba(18, 22, 32, 0.68)';
-            ctx.fillRect(x, glassY, pw, blindH);
-            ctx.fillStyle = 'rgba(255,255,255,0.08)';
-            for (let by = glassY + 3; by < glassY + blindH; by += 5) {
-              ctx.fillRect(x, by, pw, 1);
+          // Snap facade outward normal to crisp cardinal orientation
+          vec3 faceN = ( abs( Nraw.x ) > abs( Nraw.z ) )
+            ? vec3( sign( Nraw.x ), 0.0, 0.0 )
+            : vec3( 0.0, 0.0, sign( Nraw.z ) );
+          vec3 faceIn = -faceN;
+          vec3 faceT = vec3( -faceN.z, 0.0, faceN.x );
+          vec3 faceU = vec3( 0.0, 1.0, 0.0 );
+
+          // Subdivide space into 3D room cells: cellSize = vec3(bayW * 2.0, 3.6, bayW * 2.0)
+          // aligned to PODIUM_H = 4.38m story lines (plus double-height crown penthouse on Tower 1)
+          float roomW = uImBayW * 2.0;
+          float isCrownLvl = ( uImCrownPenthouse > 0.5 && P.y > 31.45 ) ? 1.0 : 0.0;
+          float storyCoord = ( isCrownLvl > 0.5 )
+            ? ( 8.0 + clamp( ( P.y - 31.58 ) / 4.42, 0.0, 0.999 ) )
+            : ( ( P.y - 4.38 ) / 3.6 );
+          float storyIdx = floor( storyCoord );
+          float v0 = fract( storyCoord );
+
+          float coordT = dot( P, faceT );
+          float u0 = fract( coordT / roomW );
+
+          // Spandrel bands & secondary vertical mullion frames
+          float isSpandrel = ( v0 < 0.115 || v0 > 0.885 ) ? 1.0 : 0.0;
+          float dripLine = ( abs( v0 - 0.115 ) < 0.011 || abs( v0 - 0.885 ) < 0.011 ) ? 1.0 : 0.0;
+          float isMullion = ( u0 < 0.026 || u0 > 0.974 || abs( u0 - 0.5 ) < 0.017 ) ? 1.0 : 0.0;
+
+          if ( isSpandrel > 0.5 || isMullion > 0.5 ) {
+            vec3 metalCol = ( isSpandrel > 0.5 ) ? uImSpandrelColor : uImFrameColor;
+            metalCol += vec3( 0.055, 0.062, 0.075 ) * dripLine;
+            outAlbedo = metalCol;
+            outEmissive = vec3( 0.0 );
+            outRoughness = 0.42;
+            outMetalness = 0.78;
+            return;
+          }
+
+          // 3D world-space room cell ID (corner rooms share identical 3D cell across perpendicular faces)
+          vec3 cell3 = vec3(
+            floor( ( P.x + faceIn.x * ( uImBayW * 0.95 ) ) / roomW ),
+            storyIdx,
+            floor( ( P.z + faceIn.z * ( uImBayW * 0.95 ) ) / roomW )
+          );
+          vec3 suiteCell = vec3( floor( cell3.x * 0.5 ), storyIdx, floor( cell3.z * 0.5 ) );
+
+          vec3 hRoom = imHash33( cell3 + vec3( uImSeed, uImSeed * 1.7, uImSeed * 2.3 ) );
+          vec3 hSuite = imHash33( suiteCell + vec3( uImSeed * 2.9, uImSeed * 1.3, uImSeed * 0.7 ) );
+          float floorRand = imHash13( vec3( storyIdx, uImSeed * 3.1, 7.13 ) );
+
+          float isPenthouse = ( storyIdx >= uImTopFloor - 1.5 || isCrownLvl > 0.5 ) ? 1.0 : 0.0;
+          float isExecutive = ( storyIdx >= uImTopFloor - 3.5 && isPenthouse < 0.5 ) ? 1.0 : 0.0;
+
+          float litProb = ( isPenthouse > 0.5 )
+            ? 0.88
+            : ( ( isExecutive > 0.5 ) ? 0.62 : ( 0.34 + 0.34 * floorRand ) );
+          float litScore = mix( hSuite.x, hRoom.x, 0.28 );
+          float isLit = ( litScore < litProb ) ? 1.0 : 0.0;
+
+          float warmProb = ( isPenthouse > 0.5 ) ? 0.94 : uImWarmBias;
+          float isWarm = ( mix( hSuite.y, hRoom.y, 0.22 ) < warmProb ) ? 1.0 : 0.0;
+
+          vec3 warmTint = ( isPenthouse > 0.5 )
+            ? vec3( 1.0, 0.84, 0.56 )
+            : vec3( 1.0, 0.80, 0.54 );
+          vec3 coolTint = vec3( 0.72, 0.88, 1.0 );
+          vec3 suiteTint = mix( coolTint, warmTint, isWarm );
+
+          // View ray & true 3D Ray-Box Intersection in physical room meters (W x H x D)
+          vec3 rayW = normalize( P - cameraPosition );
+          float roomH = ( isCrownLvl > 0.5 ) ? 3.72 : 3.024;
+          float roomD = uImRoomDepth;
+
+          vec3 p0 = vec3(
+            u0 * roomW,
+            clamp( ( v0 - 0.08 ) / 0.84, 0.02, 0.98 ) * roomH,
+            0.0
+          );
+          vec3 rd = vec3(
+            dot( rayW, faceT ),
+            dot( rayW, faceU ),
+            max( 0.0025, dot( rayW, faceIn ) )
+          );
+
+          float tBack = roomD / rd.z;
+          float tSide = ( rd.x > 0.0001 )
+            ? ( ( roomW - p0.x ) / rd.x )
+            : ( ( rd.x < -0.0001 ) ? ( -p0.x / rd.x ) : 1e5 );
+          float tVert = ( rd.y > 0.0001 )
+            ? ( ( roomH - p0.y ) / rd.y )
+            : ( ( rd.y < -0.0001 ) ? ( -p0.y / rd.y ) : 1e5 );
+
+          float tHit = min( tBack, min( tSide, tVert ) );
+          vec3 hit = p0 + rd * tHit;
+
+          float hx = clamp( hit.x / roomW, 0.0, 1.0 );
+          float hy = clamp( hit.y / roomH, 0.0, 1.0 );
+          float hz = clamp( hit.z / roomD, 0.0, 1.0 );
+
+          vec3 roomSurface = vec3( 0.0 );
+
+          if ( tVert <= tBack && tVert <= tSide && rd.y > 0.0 ) {
+            // --- 3D RECEDING CEILING: Acoustic grid + Linear LED Troffers + Recessed Downlights ---
+            float ceilCove = 0.34 + 0.28 * ( 1.0 - abs( hx - 0.5 ) * 1.4 ) * ( 1.0 - hz * 0.28 );
+            float gridLines = ( smoothstep( 0.03, 0.0, abs( fract( hx * 4.0 ) - 0.5 ) )
+              + smoothstep( 0.03, 0.0, abs( fract( hz * 4.0 ) - 0.5 ) ) ) * 0.14;
+            roomSurface = suiteTint * ( ceilCove - gridLines * 0.35 );
+
+            if ( hSuite.z < 0.58 ) {
+              // Dual receding architectural linear LED troffer strips
+              float barX = min( abs( hx - 0.27 ), abs( hx - 0.73 ) );
+              float troffer = smoothstep( 0.055, 0.018, barX )
+                * smoothstep( 0.08, 0.16, hz ) * smoothstep( 0.92, 0.84, hz );
+              roomSurface += mix( suiteTint, vec3( 1.0 ), 0.45 ) * troffer * 1.55;
+            } else {
+              // Transverse linear cove bar + 4 warm recessed architectural downlight cans
+              float coveBar = smoothstep( 0.06, 0.018, abs( hz - 0.34 ) )
+                * smoothstep( 0.12, 0.22, hx ) * smoothstep( 0.88, 0.78, hx );
+              vec2 dlUv = vec2( abs( hx - 0.5 ) - 0.22, abs( hz - 0.55 ) - 0.20 );
+              float downlight = smoothstep( 0.075, 0.015, length( dlUv ) );
+              roomSurface += mix( suiteTint, vec3( 1.0 ), 0.48 ) * ( coveBar * 1.25 + downlight * 1.7 );
+            }
+          } else if ( tVert <= tBack && tVert <= tSide && rd.y <= 0.0 ) {
+            // --- 3D DARK FLOOR PLANE: Polished walnut/slate with diffuse ceiling troffer light pool ---
+            float pool = smoothstep( 0.55, 0.05, abs( hx - 0.5 ) )
+              * smoothstep( 0.58, 0.08, abs( hz - 0.48 ) );
+            vec3 floorTone = mix( vec3( 0.10, 0.12, 0.16 ), vec3( 0.18, 0.12, 0.08 ), isWarm );
+            float rugMask = ( hx > 0.2 && hx < 0.8 && hz > 0.24 && hz < 0.78 ) ? 0.76 : 1.0;
+            roomSurface = ( floorTone + suiteTint * pool * 0.24 ) * rugMask;
+          } else if ( tBack <= tSide ) {
+            // --- 3D BACK WALL: Ceiling wash, warm walnut wood slats, framed art & backlit shelves ---
+            float ceilWash = 0.38 + 0.62 * smoothstep( 0.04, 0.96, hy );
+            float cornerAO = ( 0.62 + 0.38 * smoothstep( 0.0, 0.14, hx ) * smoothstep( 1.0, 0.86, hx ) );
+            vec3 wallBase = mix( vec3( 0.34, 0.42, 0.54 ), vec3( 0.68, 0.48, 0.32 ), isWarm );
+            roomSurface = wallBase * suiteTint * ceilWash * cornerAO;
+
+            if ( hRoom.z < 0.36 ) {
+              // Architectural vertical walnut wood-slat accent wall + warm picture-lit gallery art
+              if ( hx < 0.42 ) {
+                float slats = 0.72 + 0.28 * sin( hx * 92.0 );
+                roomSurface *= vec3( 0.78, 0.58, 0.42 ) * slats;
+              }
+              if ( hx > 0.48 && hx < 0.84 && hy > 0.36 && hy < 0.76 ) {
+                float border = ( hx < 0.505 || hx > 0.815 || hy < 0.385 || hy > 0.735 ) ? 1.0 : 0.0;
+                vec3 artCol = mix(
+                  suiteTint * 1.18,
+                  vec3( 0.14, 0.16, 0.22 ),
+                  step( 0.55, sin( hx * 14.0 + hy * 9.0 ) * 0.5 + 0.5 ) * 0.55
+                );
+                roomSurface = mix( artCol, vec3( 0.06, 0.06, 0.08 ), border );
+              }
+            } else if ( hRoom.z < 0.72 ) {
+              // Backlit executive library / display shelving niches
+              if ( hx > 0.16 && hx < 0.84 && hy > 0.26 && hy < 0.82 ) {
+                float shelfRow = fract( ( hy - 0.26 ) * 5.4 );
+                float shelfPlank = ( shelfRow < 0.14 ) ? 1.0 : 0.0;
+                float shelfCove = smoothstep( 0.98, 0.72, shelfRow );
+                float books = step( 0.42, fract( sin( floor( hx * 18.0 ) * 19.7 + floor( hy * 9.0 ) * 7.3 ) * 437.5 ) );
+                vec3 niche = suiteTint * ( 0.45 + 0.82 * shelfCove );
+                niche = mix( niche, vec3( 0.12, 0.10, 0.09 ), books * step( shelfRow, 0.62 ) * 0.72 );
+                roomSurface = mix( niche, vec3( 0.09, 0.08, 0.08 ), shelfPlank );
+              }
+            } else {
+              // Soft upper architectural cove lighting wash + presentation screen glow
+              float upperCove = smoothstep( 0.78, 0.97, hy ) * 0.75;
+              roomSurface += suiteTint * upperCove;
+            }
+          } else {
+            // --- 3D SIDE PARTITION WALLS: Depth attenuation, panel joints & indirect ceiling bounce ---
+            float depthShade = ( 0.94 - 0.38 * hz ) * ( 0.36 + 0.64 * smoothstep( 0.02, 0.96, hy ) );
+            float panelSeam = ( abs( hz - 0.34 ) < 0.012 || abs( hz - 0.68 ) < 0.012 ) ? 0.65 : 1.0;
+            vec3 sideTone = mix( vec3( 0.30, 0.38, 0.48 ), vec3( 0.62, 0.45, 0.31 ), isWarm );
+            roomSurface = sideTone * suiteTint * depthShade * panelSeam;
+
+            // Side-wall vertical wood slat or art accent
+            if ( hz > 0.36 && hz < 0.72 && hy > 0.38 && hy < 0.74 && hRoom.y > 0.45 ) {
+              roomSurface *= 1.24;
             }
           }
 
-          // 5) Human-scale interior furniture silhouette (desk / monitor / lounge sofa / bookcase)
-          if (rand() < 0.68) {
-            const deskH = glassH * 0.26;
-            const deskW = pw * (0.42 + rand() * 0.42);
-            const deskX = x + (pw - deskW) * rand();
-            ctx.fillStyle = isEmissive ? 'rgba(0,0,0,0.72)' : 'rgba(14, 17, 25, 0.76)';
-            ctx.fillRect(deskX, glassY + glassH - deskH, deskW, deskH);
-            // Tiny glowing warm desk lamp or cool workstation monitor!
-            if (rand() < 0.48) {
-              ctx.fillStyle = suiteWarm ? 'rgba(255,232,174,0.85)' : 'rgba(155,222,255,0.85)';
-              ctx.fillRect(deskX + deskW * 0.35, glassY + glassH - deskH - 5, deskW * 0.28, 5);
+          // --- MID-ROOM 3D FURNITURE PARALLAX PLANE (z = 0.56 * D): Desk / Lounge Sofa + Monitor/Lamp ---
+          float tMid = ( roomD * 0.56 ) / rd.z;
+          if ( tMid < tHit && hRoom.x < 0.76 ) {
+            vec3 midP = p0 + rd * tMid;
+            float mx = midP.x / roomW;
+            float my = midP.y / roomH;
+            float deskLeft = 0.16 + hRoom.y * 0.14;
+            float deskRight = deskLeft + 0.46 + hRoom.z * 0.16;
+            if ( mx > deskLeft && mx < deskRight && my > 0.0 && my < 0.255 ) {
+              // Dark architectural desk / lounge sofa silhouette occluding back wall with 3D parallax
+              roomSurface = mix( vec3( 0.04, 0.05, 0.07 ), roomSurface, 0.14 );
+            } else if ( hSuite.x < 0.52 && mx > deskLeft + 0.11 && mx < deskRight - 0.11 && my >= 0.255 && my < 0.40 ) {
+              // Glowing ultrawide workstation monitor or warm brass table lamp shade above desk!
+              vec3 screenCol = ( hRoom.z > 0.45 )
+                ? vec3( 0.58, 0.84, 1.0 ) * 1.35
+                : vec3( 1.0, 0.84, 0.54 ) * 1.35;
+              float bezel = ( mx < deskLeft + 0.125 || mx > deskRight - 0.125 || my > 0.385 ) ? 1.0 : 0.0;
+              roomSurface = mix( screenCol, vec3( 0.04, 0.05, 0.07 ), bezel );
             }
           }
-        };
 
-        paintParallaxRoom(mctx, false);
-        paintParallaxRoom(ectx, true);
-      } else {
-        // Deep architectural night glass with subtle diagonal sky/city reflection sheen
-        const grad = mctx.createLinearGradient(x, glassY, x + pw, glassY + glassH);
-        grad.addColorStop(0, '#1d283c');
-        grad.addColorStop(0.48, '#111826');
-        grad.addColorStop(1, '#1a2436');
-        mctx.fillStyle = grad;
-        mctx.fillRect(x, glassY, pw, glassH);
+          // --- PARTIAL ARCHITECTURAL VENETIAN / VERTICAL BLINDS NEAR GLASS (z = 0.08 * D) ---
+          if ( isPenthouse < 0.5 && hRoom.y > 0.66 ) {
+            float tBlind = ( roomD * 0.08 ) / rd.z;
+            if ( tBlind < tHit ) {
+              vec3 bp = p0 + rd * tBlind;
+              float bx = bp.x / roomW;
+              float by = bp.y / roomH;
+              if ( hRoom.z > 0.5 ) {
+                // Upper horizontal venetian blind slats
+                float blindBottom = 0.60 + 0.20 * fract( hRoom.x * 7.3 );
+                if ( by > blindBottom ) {
+                  float slats = 0.32 + 0.24 * sin( by * 115.0 );
+                  roomSurface *= slats;
+                }
+              } else {
+                // Side-drawn vertical architectural louver blinds
+                if ( bx < 0.22 || bx > 0.78 ) {
+                  float vSlats = 0.34 + 0.24 * sin( bx * 125.0 );
+                  roomSurface *= vSlats;
+                }
+              }
+            }
+          }
 
-        // Crisp architectural diagonal specular streak
-        mctx.fillStyle = 'rgba(135, 178, 228, 0.09)';
-        mctx.beginPath();
-        mctx.moveTo(x, glassY + glassH * 0.32);
-        mctx.lineTo(x + pw * 0.65, glassY);
-        mctx.lineTo(x + pw, glassY);
-        mctx.lineTo(x, glassY + glassH * 0.72);
-        mctx.closePath();
-        mctx.fill();
-      }
+          // --- EXTERIOR CURTAIN-GLASS FRESNEL REFLECTION + DIAGONAL SKY/CITY SPECULAR SHEEN ---
+          vec3 viewDirW = -rayW;
+          float ndotv = clamp( dot( faceN, viewDirW ), 0.0, 1.0 );
+          float fresnel = 0.09 + 0.64 * pow( 1.0 - ndotv, 3.8 );
 
-      // Fine interior secondary vertical mullion split
-      mctx.fillStyle = frameCol;
-      mctx.fillRect(x + pw * 0.5 - 1.5, glassY, 3, glassH);
-      ectx.fillStyle = '#000000';
-      ectx.fillRect(x + pw * 0.5 - 1.5, glassY, 3, glassH);
+          vec3 reflDir = reflect( -viewDirW, faceN );
+          float skyGrad = smoothstep( -0.25, 0.65, reflDir.y );
+          vec3 horizonCol = vec3( 0.16, 0.22, 0.34 );
+          vec3 zenithCol = vec3( 0.30, 0.42, 0.60 );
+          vec3 streetWarmth = vec3( 0.32, 0.22, 0.13 ) * smoothstep( 0.12, -0.35, reflDir.y ) * smoothstep( 24.0, 4.0, P.y );
+          vec3 envSheen = mix( horizonCol, zenithCol, skyGrad ) + streetWarmth;
+
+          // Crisp architectural diagonal curtain-glass sheen bands
+          float diagWave = sin( ( coordT * 0.48 + P.y * 0.36 + reflDir.x * 1.8 ) * 2.2 );
+          float diagSheen = smoothstep( 0.55, 0.98, diagWave ) * 0.11;
+          vec3 glassExteriorAlbedo = uImGlassTint + envSheen * ( 0.36 + 0.45 * fresnel ) + vec3( diagSheen );
+
+          float roomBright = ( isPenthouse > 0.5 )
+            ? ( 0.94 + 0.24 * hRoom.z )
+            : ( 0.56 + 0.44 * hSuite.z );
+
+          // Daytime / ambient diffuse albedo retains subtle 3D room depth behind reflective glass
+          vec3 daytimeInterior = roomSurface * ( isLit > 0.5 ? 0.42 : 0.16 );
+          outAlbedo = mix( daytimeInterior + uImGlassTint * 0.45, glassExteriorAlbedo, clamp( fresnel + 0.32, 0.0, 0.94 ) );
+
+          // Emissive radiance modulated cleanly by material.emissive * material.emissiveIntensity!
+          float emissiveMag = max( emissiveScale.r, max( emissiveScale.g, emissiveScale.b ) );
+          vec3 litRadiance = roomSurface * roomBright * emissiveScale * ( 1.0 - fresnel * 0.42 );
+          vec3 unlitGlassGlow = ( envSheen * 0.22 + vec3( diagSheen * 0.65 ) ) * fresnel * clamp( emissiveMag * 0.55, 0.0, 0.45 );
+
+          outEmissive = ( isLit > 0.5 ) ? ( litRadiance + unlitGlassGlow * 0.35 ) : unlitGlassGlow;
+          outRoughness = 0.085;
+          outMetalness = 0.22;
+        }
+        `
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `
+        #include <emissivemap_fragment>
+        {
+          vec3 imAlbedo;
+          vec3 imEmissive;
+          float imRough;
+          float imMetal;
+          imEvaluateFacade(
+            vImWorldPos,
+            vImWorldNormal,
+            emissive,
+            imAlbedo,
+            imEmissive,
+            imRough,
+            imMetal
+          );
+          diffuseColor.rgb = imAlbedo;
+          totalEmissiveRadiance = imEmissive;
+          roughnessFactor = imRough;
+          metalnessFactor = imMetal;
+        }
+        `
+      );
+  };
+}
+
+/**
+ * Custom Wet-Street Puddle Water Ripple Shader for `roadReflector`:
+ * Adds multi-point concentric raindrop-impact micro-ripples & wet-asphalt micro-normal shimmer
+ * to real-time skyscraper/neon reflections, damped safely at viewport edges & scaling to 0 in morning.
+ */
+const METROPOLIS_WET_ROAD_REFLECTOR_SHADER = {
+  name: 'MetropolisWetRoadReflectorShader',
+  uniforms: {
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+    uTime: { value: 0.0 },
+    uRippleStrength: { value: 0.88 }
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec3 vWorldPos;
+
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+
+    void main() {
+      vUv = textureMatrix * vec4( position, 1.0 );
+      vec4 worldPosition = modelMatrix * vec4( position, 1.0 );
+      vWorldPos = worldPosition.xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+      #include <logdepthbuf_vertex>
     }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 color;
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uRippleStrength;
+    varying vec4 vUv;
+    varying vec3 vWorldPos;
+
+    #include <logdepthbuf_pars_fragment>
+
+    float blendOverlay( float base, float blend ) {
+      return ( base < 0.5 ? ( 2.0 * base * blend ) : ( 1.0 - 2.0 * ( 1.0 - base ) * ( 1.0 - blend ) ) );
+    }
+
+    vec3 blendOverlay( vec3 base, vec3 blend ) {
+      return vec3(
+        blendOverlay( base.r, blend.r ),
+        blendOverlay( base.g, blend.g ),
+        blendOverlay( base.b, blend.b )
+      );
+    }
+
+    vec2 wrHash22( vec2 p ) {
+      vec3 p3 = fract( vec3( p.xyx ) * vec3( 0.1031, 0.1030, 0.0973 ) );
+      p3 += dot( p3, p3.yzx + 33.33 );
+      return fract( ( p3.xx + p3.yz ) * p3.zy );
+    }
+
+    // Cell-contained concentric raindrop-impact micro-ripple layer (zero seam crossing!)
+    vec2 wrRaindropLayer( vec2 p, float freq, float timeScale, float seedOff ) {
+      vec2 q = p * freq + vec2( seedOff * 13.7, seedOff * 7.9 );
+      vec2 cellId = floor( q );
+      vec2 f = fract( q ) - 0.5;
+      vec2 h = wrHash22( cellId + seedOff );
+
+      vec2 dropCenter = ( h - 0.5 ) * 0.30;
+      vec2 d = f - dropCenter;
+      float r = length( d );
+
+      float phase = fract( uTime * timeScale * ( 0.68 + 0.44 * h.x ) + h.y + h.x * 0.37 );
+      float waveR = phase * 0.31;
+      float envelope = exp( -abs( r - waveR ) * 28.0 )
+        * ( 1.0 - phase )
+        * smoothstep( 0.0, 0.07, phase )
+        * smoothstep( 0.33, 0.05, r );
+      float ring = sin( ( r - waveR ) * 96.0 );
+      vec2 dir = ( r > 0.0005 ) ? ( d / r ) : vec2( 0.0 );
+      return dir * ( ring * envelope );
+    }
+
+    void main() {
+      #include <logdepthbuf_fragment>
+
+      vec2 projUv = vUv.xy / max( vUv.w, 0.0001 );
+
+      // Viewport edge safety damping so UV perturbations never bleed off reflection frustum borders
+      float edgeX = smoothstep( 0.015, 0.095, projUv.x ) * smoothstep( 0.985, 0.905, projUv.x );
+      float edgeY = smoothstep( 0.015, 0.095, projUv.y ) * smoothstep( 0.985, 0.905, projUv.y );
+      float edgeSafe = edgeX * edgeY;
+
+      vec2 wxz = vWorldPos.xz;
+      float camDist = length( cameraPosition - vWorldPos );
+      float distFade = 1.0 / ( 1.0 + camDist * 0.028 );
+
+      vec2 distort = vec2( 0.0 );
+      if ( uRippleStrength > 0.001 ) {
+        // 3 rotated multi-scale raindrop impact ripple grids
+        vec2 r1 = wrRaindropLayer( wxz, 0.92, 0.72, 1.1 );
+        vec2 pRot2 = vec2( wxz.x * 0.82 - wxz.y * 0.57, wxz.x * 0.57 + wxz.y * 0.82 );
+        vec2 r2 = wrRaindropLayer( pRot2, 1.48, 0.86, 3.7 );
+        vec2 pRot3 = vec2( wxz.x * 0.61 + wxz.y * 0.79, -wxz.x * 0.79 + wxz.y * 0.61 );
+        vec2 r3 = wrRaindropLayer( pRot3, 2.15, 1.02, 7.3 );
+
+        // Subtle wind capillary wave & wet asphalt aggregate micro-normal shimmer
+        vec2 capillary = vec2(
+          sin( wxz.x * 5.2 + wxz.y * 2.4 + uTime * 2.2 ) * cos( wxz.y * 6.1 - uTime * 1.6 ),
+          cos( wxz.y * 5.6 - wxz.x * 2.1 + uTime * 1.9 ) * sin( wxz.x * 4.7 + uTime * 1.4 )
+        ) * 0.16;
+        vec2 asphaltMicro = vec2(
+          sin( wxz.x * 24.0 + wxz.y * 17.0 ),
+          cos( wxz.y * 27.0 - wxz.x * 19.0 )
+        ) * 0.07;
+
+        vec2 normalPerturb = ( r1 * 1.0 + r2 * 0.82 + r3 * 0.62 ) + capillary + asphaltMicro;
+        distort = normalPerturb * ( 0.0145 * uRippleStrength * edgeSafe * distFade );
+      }
+
+      vec2 sampleUv = clamp( projUv + distort, vec2( 0.002 ), vec2( 0.998 ) );
+      vec4 base = texture2D( tDiffuse, sampleUv );
+      gl_FragColor = vec4( blendOverlay( base.rgb, color ), 1.0 );
+
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `
+};
+
+/** Aviation non-skid rooftop helipad deck texture with painted touchdown circle & H emblem */
+function createHelipadDeckTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 512);
+  const rand = seededRandom(41401);
+
+  ctx.fillStyle = '#1f232c';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle non-skid aggregate deck texture
+  for (let i = 0; i < 9000; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const v = 26 + Math.floor(rand() * 22);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(x, y, 2, 2);
   }
 
-  const map = new THREE.CanvasTexture(mc);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  // Outer warning chevron / amber octagonal rim band
+  ctx.strokeStyle = 'rgba(234, 184, 72, 0.88)';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.arc(256, 256, 224, 0, Math.PI * 2);
+  ctx.stroke();
 
-  const emissiveMap = new THREE.CanvasTexture(ec);
-  emissiveMap.wrapS = THREE.RepeatWrapping;
-  emissiveMap.wrapT = THREE.RepeatWrapping;
-  emissiveMap.anisotropy = 8;
+  // Inner white aviation touchdown circle (dashed + solid inner ring)
+  ctx.strokeStyle = 'rgba(240, 244, 250, 0.92)';
+  ctx.lineWidth = 10;
+  ctx.setLineDash([28, 16]);
+  ctx.beginPath();
+  ctx.arc(256, 256, 184, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
 
-  return { map, emissiveMap };
+  ctx.strokeStyle = 'rgba(240, 244, 250, 0.88)';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(256, 256, 152, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Crisp stenciled helipad 'H'
+  ctx.fillStyle = 'rgba(244, 247, 252, 0.94)';
+  ctx.fillRect(178, 152, 32, 208);
+  ctx.fillRect(302, 152, 32, 208);
+  ctx.fillRect(178, 240, 156, 32);
+
+  ctx.fillStyle = 'rgba(234, 184, 72, 0.92)';
+  ctx.font = '800 22px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('AURA-01 · 6.5T', 256, 428);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
 }
 
 /** Creates a recessed skyscraper glass core box whose side UVs align 1:1 to story count & mullion bays */
@@ -2362,6 +2768,8 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   const verticalFins: BoxInstance[] = [];
   const metallicTrims: BoxInstance[] = [];
   const louverBlades: BoxInstance[] = [];
+  const diagridStruts: BoxInstance[] = [];
+  const bronzeLouvers: BoxInstance[] = [];
   const foliageCards: FoliageCardInstance[] = [];
 
   // ==========================================================================
@@ -2425,19 +2833,21 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     )
   );
 
-  // --- THE KILLER VISUAL UPGRADE: SINGLE L-SHAPED REAL-TIME PLANAR REFLECTOR! ---
+  // --- THE KILLER VISUAL UPGRADE: SINGLE L-SHAPED REAL-TIME PLANAR REFLECTOR + WATER RIPPLE SHADER! ---
   const roadReflectorGeo = createRoadLShapeGeometry(false);
   const roadReflector = new Reflector(roadReflectorGeo, {
     clipBias: 0.003,
     textureWidth: 512,
     textureHeight: 512,
-    color: 0x62708a
+    color: 0x62708a,
+    shader: METROPOLIS_WET_ROAD_REFLECTOR_SHADER
   });
   roadReflector.rotation.x = -Math.PI / 2;
   roadReflector.position.y = ROAD_REFLECTOR_Y;
   roadReflector.renderOrder = 0;
   attachReflectorGuard(roadReflector, { parity: 0 });
   groundGroup.add(roadReflector);
+  const roadReflectorUniforms = (roadReflector.material as THREE.ShaderMaterial).uniforms;
 
   // --- PUDDLE-MASKED WET ASPHALT OVERLAY (0.004m above Reflector, NO clearcoat = ZERO glare orb!) ---
   const { albedoMap, bumpMap, alphaMapWet, alphaMapMorning } = createWetAsphaltAndPuddleMaps();
@@ -2845,6 +3255,21 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     roughness: 0.72,
     metalness: 0.06
   });
+  const diagridSteelMat = new THREE.MeshStandardMaterial({
+    color: '#2a303d',
+    roughness: 0.28,
+    metalness: 0.86
+  });
+  const bronzeStonePierMat = new THREE.MeshStandardMaterial({
+    color: '#3d342c',
+    roughness: 0.54,
+    metalness: 0.24
+  });
+  const briseSoleilBronzeMat = new THREE.MeshStandardMaterial({
+    color: '#7a593a',
+    roughness: 0.32,
+    metalness: 0.82
+  });
 
   /**
    * Registers real 3D protruding horizontal floor-slab spandrel ledges, vertical aluminum fins,
@@ -3073,7 +3498,8 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
 
   /**
    * Builds detailed rooftop mechanical penthouse, spinning twin cooling-tower fans,
-   * BMU window-washing davit crane, illuminated crown fins & pulsing FAA red beacon!
+   * BMU window-washing davit crane, illuminated crown fins, optional flagship Helipad deck,
+   * HVAC chiller pipe manifolds, microwave communications dish & pulsing FAA red beacon!
    */
   const buildRooftopMechanicalAndCrown = (
     cx: number,
@@ -3084,31 +3510,36 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     opts: {
       hasSpire?: boolean;
       hasBMU?: boolean;
+      hasHelipad?: boolean;
       crownHeight: number;
       accentLed: THREE.MeshStandardMaterial;
     }
   ) => {
     const rg = new THREE.Group();
 
-    // Recessed mechanical penthouse enclosure wrapped in louvered architectural screens
-    const mechW = w * 0.64;
-    const mechD = d * 0.56;
+    // When hasHelipad is true (Tower 1), compact mechanical bay to NW quadrant so SE Helipad commands the crown
+    const mechW = opts.hasHelipad ? w * 0.46 : w * 0.64;
+    const mechD = opts.hasHelipad ? d * 0.44 : d * 0.56;
     const mechH = 2.1;
-    populateMechanicalLouvers(cx - w * 0.06, cz - d * 0.06, mechW, mechD, yRoof, mechH);
+    const mechCX = opts.hasHelipad ? cx - w * 0.21 : cx - w * 0.06;
+    const mechCZ = opts.hasHelipad ? cz - d * 0.21 : cz - d * 0.06;
+    populateMechanicalLouvers(mechCX, mechCZ, mechW, mechD, yRoof, mechH);
 
     // Twin cylindrical HVAC cooling-tower shrouds with REAL SPINNING IMPELLERS!
-    const fanShroudGeo = new THREE.CylinderGeometry(0.68, 0.74, 0.55, 18, 1, true);
-    const fanDeckGeo = new THREE.CylinderGeometry(0.66, 0.66, 0.08, 16);
-    const bladeGeo = new THREE.BoxGeometry(1.16, 0.03, 0.16);
-    const hubGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.14, 12);
+    const fanR = opts.hasHelipad ? 0.54 : 0.68;
+    const fanShroudGeo = new THREE.CylinderGeometry(fanR, fanR * 1.08, 0.52, 18, 1, true);
+    const fanDeckGeo = new THREE.CylinderGeometry(fanR * 0.96, fanR * 0.96, 0.08, 16);
+    const bladeGeo = new THREE.BoxGeometry(fanR * 1.72, 0.03, 0.14);
+    const hubGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.14, 12);
+    const fanSpan = opts.hasHelipad ? 0.66 : 0.88;
 
-    for (const fxOff of [-0.88, 0.88]) {
-      const fx = cx - w * 0.06 + fxOff;
-      const fz = cz - d * 0.06;
+    for (const fxOff of [-fanSpan, fanSpan]) {
+      const fx = mechCX + fxOff;
+      const fz = mechCZ;
       const fy = yRoof + mechH;
 
       const shroud = new THREE.Mesh(fanShroudGeo, materials.obsidianSteel);
-      shroud.position.set(fx, fy + 0.28, fz);
+      shroud.position.set(fx, fy + 0.26, fz);
       rg.add(shroud);
 
       const darkPit = new THREE.Mesh(fanDeckGeo, materials.matteBlackMetal);
@@ -3117,7 +3548,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
 
       // Spinning 4-blade aluminum impeller hub
       const fanRotor = new THREE.Group();
-      fanRotor.position.set(fx, fy + 0.24, fz);
+      fanRotor.position.set(fx, fy + 0.23, fz);
       fanRotor.add(new THREE.Mesh(hubGeo, materials.brushedTitanium));
       for (let b = 0; b < 4; b++) {
         const blade = new THREE.Mesh(bladeGeo, materials.brushedTitanium);
@@ -3132,40 +3563,210 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     // Window-washing BMU / Davit Crane silhouette
     if (opts.hasBMU) {
       const bmu = new THREE.Group();
-      bmu.position.set(cx + w * 0.26, yRoof, cz + d * 0.22);
-      bmu.rotation.y = -0.65;
+      bmu.position.set(
+        opts.hasHelipad ? cx + w * 0.30 : cx + w * 0.26,
+        yRoof,
+        opts.hasHelipad ? cz - d * 0.28 : cz + d * 0.22
+      );
+      bmu.rotation.y = opts.hasHelipad ? -0.35 : -0.65;
       const bmuBase = new THREE.Mesh(
-        createBeveledBox(0.85, 0.65, 0.85, 0.04, 0.01),
+        createBeveledBox(0.82, 0.62, 0.82, 0.04, 0.01),
         materials.obsidianSteel
       );
-      bmuBase.position.y = 0.32;
+      bmuBase.position.y = 0.31;
       bmu.add(bmuBase);
       const jib = createTubeStrut(
         [
           [0, 0.6, 0],
           [0.15, 1.85, 0],
-          [1.95, 2.25, 0]
+          [1.85, 2.22, 0]
         ],
-        0.065,
+        0.062,
         materials.brushedTitanium,
         12,
         8
       );
       bmu.add(jib);
       const counterweight = new THREE.Mesh(
-        createBeveledBox(0.65, 0.42, 0.56, 0.03, 0.01),
+        createBeveledBox(0.62, 0.4, 0.54, 0.03, 0.01),
         materials.matteBlackMetal
       );
-      counterweight.position.set(-0.55, 1.5, 0);
+      counterweight.position.set(-0.52, 1.48, 0);
       bmu.add(counterweight);
-      // Hanging steel cable lines
-      const cableGeo = new THREE.CylinderGeometry(0.01, 0.01, 2.4, 6);
-      for (const czOff of [-0.22, 0.22]) {
+      const cableGeo = new THREE.CylinderGeometry(0.01, 0.01, 2.35, 6);
+      for (const czOff of [-0.2, 0.2]) {
         const cab = new THREE.Mesh(cableGeo, materials.cableSteel);
-        cab.position.set(1.88, 1.05, czOff);
+        cab.position.set(1.78, 1.04, czOff);
         bmu.add(cab);
       }
       rg.add(bmu);
+    }
+
+    // --- FLAGSHIP ROOFTOP HELIPAD CROWN DECK + HVAC CHILLER PIPE MANIFOLDS + MICROWAVE DISH ---
+    if (opts.hasHelipad) {
+      const hCX = cx + w * 0.17;
+      const hCZ = cz + d * 0.18;
+      const hY = yRoof + 1.66;
+      const hRad = 1.94;
+
+      // Central structural steel pedestal + 8 cantilevered outrigger truss struts
+      const ped = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68, 0.88, 1.56, 8),
+        materials.obsidianSteel
+      );
+      ped.position.set(hCX, yRoof + 0.78, hCZ);
+      rg.add(ped);
+
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+        const strut = createTubeStrut(
+          [
+            [hCX + Math.cos(ang) * 0.62, yRoof + 0.35, hCZ + Math.sin(ang) * 0.62],
+            [hCX + Math.cos(ang) * (hRad * 0.88), hY - 0.08, hCZ + Math.sin(ang) * (hRad * 0.88)]
+          ],
+          0.048,
+          materials.obsidianSteel,
+          6,
+          6
+        );
+        rg.add(strut);
+      }
+
+      // Octagonal structural helipad deck + perimeter safety net skirt ring
+      const padBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(hRad, hRad * 0.94, 0.16, 8),
+        materials.obsidianSteel
+      );
+      padBase.rotation.y = Math.PI / 8;
+      padBase.position.set(hCX, hY, hCZ);
+      rg.add(padBase);
+
+      const safetySkirt = new THREE.Mesh(
+        new THREE.CylinderGeometry(hRad + 0.24, hRad + 0.12, 0.05, 8, 1, true),
+        materials.brushedTitanium
+      );
+      safetySkirt.rotation.y = Math.PI / 8;
+      safetySkirt.position.set(hCX, hY - 0.06, hCZ);
+      rg.add(safetySkirt);
+
+      // Painted non-skid aviation touchdown deck ('H' ring + AURA-01 stencil)
+      const helipadTex = createHelipadDeckTexture();
+      const helipadDeckMat = new THREE.MeshStandardMaterial({
+        map: helipadTex,
+        emissiveMap: helipadTex,
+        emissive: new THREE.Color('#ffdca4'),
+        emissiveIntensity: 0.28,
+        roughness: 0.68,
+        metalness: 0.12
+      });
+      moodTargets.push({ mat: helipadDeckMat, midnight: 0.32, dusk: 0.22, morning: 0.04 });
+
+      const padMarkingDisc = new THREE.Mesh(new THREE.CircleGeometry(hRad * 0.88, 28), helipadDeckMat);
+      padMarkingDisc.rotation.x = -Math.PI / 2;
+      padMarkingDisc.position.set(hCX, hY + 0.084, hCZ);
+      rg.add(padMarkingDisc);
+
+      // 8 Glowing Perimeter Helipad Marker LEDs around the octagonal rim
+      const markerGeo = new THREE.CylinderGeometry(0.055, 0.065, 0.065, 10);
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+        const mLed = new THREE.Mesh(
+          markerGeo,
+          i % 2 === 0 ? materials.ledEmerald : materials.ledAmber
+        );
+        mLed.position.set(
+          hCX + Math.cos(ang) * (hRad * 0.90),
+          hY + 0.105,
+          hCZ + Math.sin(ang) * (hRad * 0.90)
+        );
+        rg.add(mLed);
+      }
+
+      // Rooftop Insulated HVAC Chiller Pipe Manifolds + Shutoff Valve Wheels
+      const pipeRuns: [number, number, number][][] = [
+        [
+          [mechCX + mechW * 0.48, yRoof + 0.95, mechCZ + 0.25],
+          [mechCX + mechW * 0.48 + 0.62, yRoof + 0.95, mechCZ + 0.25],
+          [mechCX + mechW * 0.48 + 0.62, yRoof + 0.34, mechCZ + 0.25],
+          [mechCX + mechW * 0.48 + 0.62, yRoof + 0.34, cz + 0.15]
+        ],
+        [
+          [mechCX + mechW * 0.48, yRoof + 1.32, mechCZ - 0.18],
+          [mechCX + mechW * 0.48 + 0.42, yRoof + 1.32, mechCZ - 0.18],
+          [mechCX + mechW * 0.48 + 0.42, yRoof + 0.56, mechCZ - 0.18],
+          [mechCX + mechW * 0.48 + 0.42, yRoof + 0.56, cz + 0.05]
+        ]
+      ];
+      pipeRuns.forEach((pts, pIdx) => {
+        rg.add(
+          createTubeStrut(
+            pts,
+            pIdx === 0 ? 0.072 : 0.058,
+            pIdx === 0 ? materials.brushedTitanium : materials.champagneBrass,
+            14,
+            8
+          )
+        );
+      });
+      // Red & brass manifold gate-valve handwheels
+      const valveWheelGeo = new THREE.TorusGeometry(0.11, 0.018, 6, 14);
+      for (const [vy, vz, vMat] of [
+        [yRoof + 0.95, mechCZ + 0.25, materials.anodizedRed],
+        [yRoof + 1.32, mechCZ - 0.18, materials.champagneBrass]
+      ] as const) {
+        const vw = new THREE.Mesh(valveWheelGeo, vMat);
+        vw.position.set(mechCX + mechW * 0.48 + 0.54, vy + 0.12, vz);
+        rg.add(vw);
+      }
+
+      // Microwave Communications Parabolic Dish aimed SE toward downtown
+      const dishGroup = new THREE.Group();
+      dishGroup.position.set(cx - w * 0.34, yRoof, cz + d * 0.26);
+      dishGroup.rotation.y = Math.PI * 0.24;
+
+      const dishMast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.08, 2.25, 10),
+        materials.obsidianSteel
+      );
+      dishMast.position.y = 1.12;
+      dishGroup.add(dishMast);
+
+      const dishYoke = new THREE.Mesh(
+        createBeveledBox(0.24, 0.28, 0.26, 0.02, 0.008),
+        materials.obsidianSteel
+      );
+      dishYoke.position.set(0, 2.05, 0.05);
+      dishGroup.add(dishYoke);
+
+      const parabolaPts = [
+        new THREE.Vector2(0.0, 0.0),
+        new THREE.Vector2(0.22, 0.04),
+        new THREE.Vector2(0.42, 0.14),
+        new THREE.Vector2(0.58, 0.28),
+        new THREE.Vector2(0.62, 0.30)
+      ];
+      const dishGeo = new THREE.LatheGeometry(parabolaPts, 20);
+      dishGeo.rotateX(Math.PI / 2);
+      const dishReflector = new THREE.Mesh(dishGeo, materials.brushedTitanium);
+      dishReflector.position.set(0, 2.08, 0.18);
+      dishGroup.add(dishReflector);
+
+      const dishRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.60, 0.026, 8, 20),
+        materials.obsidianSteel
+      );
+      dishRim.position.set(0, 2.08, 0.46);
+      dishGroup.add(dishRim);
+
+      const feedHorn = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.045, 0.065, 0.36, 10),
+        materials.champagneBrass
+      );
+      feedHorn.rotation.x = Math.PI / 2;
+      feedHorn.position.set(0, 2.08, 0.42);
+      dishGroup.add(feedHorn);
+
+      rg.add(dishGroup);
     }
 
     // Illuminated Architectural Crown Parapet Frame
@@ -3207,22 +3808,24 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
 
     if (opts.hasSpire) {
       const spireH = 5.4;
+      const spX = opts.hasHelipad ? mechCX - 0.18 : cx;
+      const spZ = opts.hasHelipad ? mechCZ - 0.18 : cz;
       const spire = new THREE.Mesh(
         new THREE.CylinderGeometry(0.035, 0.24, spireH, 12),
         materials.brushedTitanium
       );
-      spire.position.set(cx, yRoof + mechH + spireH / 2, cz);
+      spire.position.set(spX, yRoof + mechH + spireH / 2, spZ);
       rg.add(spire);
 
       const spireLed = new THREE.Mesh(
         new THREE.CylinderGeometry(0.06, 0.09, spireH * 0.65, 10),
         opts.accentLed
       );
-      spireLed.position.set(cx, yRoof + mechH + spireH * 0.48, cz);
+      spireLed.position.set(spX, yRoof + mechH + spireH * 0.48, spZ);
       rg.add(spireLed);
 
       const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), beaconMat);
-      beacon.position.set(cx, yRoof + mechH + spireH + 0.14, cz);
+      beacon.position.set(spX, yRoof + mechH + spireH + 0.14, spZ);
       rg.add(beacon);
     } else {
       const mastH = 2.4;
@@ -3242,32 +3845,162 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     skylineGroup.add(rg);
   };
 
-  // --- Shared Parallax Window Materials for our 4 Skyscrapers ---
+  // --- True 3D Ray-Marched Interior Mapping Window Materials for All 4 Skyscrapers ---
   const createTowerWindowMat = (
-    seed: number,
-    warmBias: number,
-    palette: 'obsidian' | 'bronze' | 'steel'
+    opts: InteriorMappingShaderOptions
   ): THREE.MeshStandardMaterial => {
-    const { map, emissiveMap } = createParallaxSkyscraperWindowAtlas(seed, 8, 10, warmBias, palette);
     const mat = new THREE.MeshStandardMaterial({
-      map,
-      emissiveMap,
-      emissive: new THREE.Color('#fff0da'),
-      emissiveIntensity: 1.25,
-      roughness: 0.16,
-      metalness: 0.68
+      color: '#ffffff',
+      emissive: new THREE.Color('#fff3e0'),
+      emissiveIntensity: 1.28,
+      roughness: 0.12,
+      metalness: 0.35
     });
-    moodTargets.push({ mat, midnight: 1.28, dusk: 0.9, morning: 0.03 });
+    attachInteriorMappingShader(mat, opts);
+    moodTargets.push({ mat, midnight: 1.28, dusk: 0.9, morning: 0.04 });
     return mat;
   };
 
-  const tower1WinMat = createTowerWindowMat(10107, 0.62, 'obsidian');
-  const tower2WinMat = createTowerWindowMat(20219, 0.44, 'steel');
-  const tower3WinMat = createTowerWindowMat(30341, 0.72, 'bronze');
-  const tower4WinMat = createTowerWindowMat(40483, 0.78, 'bronze');
+  const tower1WinMat = createTowerWindowMat({
+    seed: 10107,
+    warmBias: 0.62,
+    bayW: 1.46,
+    topFloor: 7,
+    hasCrownPenthouse: true,
+    roomDepth: 3.5,
+    palette: 'obsidian'
+  });
+  const tower2WinMat = createTowerWindowMat({
+    seed: 20219,
+    warmBias: 0.48,
+    bayW: 1.46,
+    topFloor: 7,
+    roomDepth: 3.4,
+    palette: 'steel'
+  });
+  const tower3WinMat = createTowerWindowMat({
+    seed: 30341,
+    warmBias: 0.74,
+    bayW: 1.45,
+    topFloor: 6,
+    roomDepth: 3.4,
+    palette: 'bronze'
+  });
+  const tower4WinMat = createTowerWindowMat({
+    seed: 40483,
+    warmBias: 0.80,
+    bayW: 1.48,
+    topFloor: 5,
+    roomDepth: 3.35,
+    palette: 'bronze'
+  });
+
+  /**
+   * Populates an external structural steel Diagrid (diamond-brace exoskeleton) across all 4 faces
+   * of a rectangular skyscraper tier into `diagridStruts` (1 single InstancedMesh draw call!)
+   * plus champagne-brass node gusset collars into `metallicTrims`.
+   */
+  const populateTierDiagrid = (
+    tcx: number,
+    tcz: number,
+    tw: number,
+    td: number,
+    yBase: number,
+    tierH: number,
+    baysX: number,
+    baysZ: number,
+    diamondRows: number
+  ) => {
+    const rowH = tierH / diamondRows;
+    const stepX = tw / baysX;
+    const stepZ = td / baysZ;
+    const strutW = 0.16;
+    const strutD = 0.22;
+    const faceOffset = 0.22;
+
+    // North & South faces (struts lie in XY plane, rotated around Z by rz = -atan2(dx, dy))
+    const lenNS = Math.hypot(stepX, rowH) + 0.14;
+    const angNS = Math.atan2(stepX, rowH);
+    for (const sz of [-1, 1]) {
+      const zFace = tcz + sz * (td / 2 + faceOffset);
+      for (let r = 0; r < diamondRows; r++) {
+        const ym = yBase + (r + 0.5) * rowH;
+        for (let c = 0; c < baysX; c++) {
+          const xm = tcx - tw / 2 + (c + 0.5) * stepX;
+          // '/' strut & '\' strut forming structural X-diamond module
+          diagridStruts.push({
+            x: xm,
+            y: ym,
+            z: zFace,
+            sx: strutW,
+            sy: lenNS,
+            sz: strutD,
+            rz: -angNS
+          });
+          diagridStruts.push({
+            x: xm,
+            y: ym,
+            z: zFace,
+            sx: strutW,
+            sy: lenNS,
+            sz: strutD,
+            rz: angNS
+          });
+          // Cast-steel diamond intersection gusset node plate
+          metallicTrims.push({
+            x: xm,
+            y: ym,
+            z: zFace + sz * 0.03,
+            sx: 0.30,
+            sy: 0.30,
+            sz: 0.18
+          });
+        }
+      }
+    }
+
+    // East & West faces (struts lie in YZ plane, rotated around X by rx = atan2(dz, dy))
+    const lenEW = Math.hypot(stepZ, rowH) + 0.14;
+    const angEW = Math.atan2(stepZ, rowH);
+    for (const sx of [-1, 1]) {
+      const xFace = tcx + sx * (tw / 2 + faceOffset);
+      for (let r = 0; r < diamondRows; r++) {
+        const ym = yBase + (r + 0.5) * rowH;
+        for (let c = 0; c < baysZ; c++) {
+          const zm = tcz - td / 2 + (c + 0.5) * stepZ;
+          diagridStruts.push({
+            x: xFace,
+            y: ym,
+            z: zm,
+            sx: strutD,
+            sy: lenEW,
+            sz: strutW,
+            rx: angEW
+          });
+          diagridStruts.push({
+            x: xFace,
+            y: ym,
+            z: zm,
+            sx: strutD,
+            sy: lenEW,
+            sz: strutW,
+            rx: -angEW
+          });
+          metallicTrims.push({
+            x: xFace + sx * 0.03,
+            y: ym,
+            z: zm,
+            sx: 0.18,
+            sy: 0.30,
+            sz: 0.30
+          });
+        }
+      }
+    }
+  };
 
   // ==========================================================================
-  // TOWER 1 (NW CORNER FLAGSHIP SUPER-TOWER — 36.0m TALL + 5.4m SPIRE = 41.4m!)
+  // TOWER 1 (NW CORNER FLAGSHIP DIAGRID SUPER-TOWER — 36.0m + 5.4m SPIRE = 41.4m!)
   // Footprint: x ∈ [-21.4, -12.6] (8.8m), z ∈ [-17.4, -9.2] (8.2m)
   // ==========================================================================
   {
@@ -3299,6 +4032,27 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     lobbyGlowSouth.position.set(cx + 0.8, baseY + 2.0, cz + d / 2 - 0.02);
     skylineGroup.add(lobbyGlowSouth);
 
+    // Illuminated "ONE AURA PLAZA" flagship corporate lobby fascia sign
+    const t1LobbySignTex = materials.createSignTexture('ONE AURA PLAZA', 'GLOBAL HEADQUARTERS · 01', {
+      w: 768,
+      h: 128,
+      bg: '#0c1018',
+      fg: '#faf4e8',
+      accent: '#e2bc80'
+    });
+    const t1LobbySignMat = new THREE.MeshStandardMaterial({
+      map: t1LobbySignTex,
+      emissiveMap: t1LobbySignTex,
+      emissive: new THREE.Color('#ffe8c2'),
+      emissiveIntensity: 1.22,
+      roughness: 0.2,
+      toneMapped: false
+    });
+    moodTargets.push({ mat: t1LobbySignMat, midnight: 1.26, dusk: 0.92, morning: 0.22 });
+    const t1LobbySign = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 0.48), t1LobbySignMat);
+    t1LobbySign.position.set(cx + 0.8, baseY + 3.88, cz + d / 2 + 0.24);
+    skylineGroup.add(t1LobbySign);
+
     // Vertical fluted lobby granite pilasters + double-height cornice at exact y = 4.38
     for (let px = cx - 3.6; px <= cx + 3.7; px += 1.45) {
       const pil = new THREE.Mesh(
@@ -3312,13 +4066,52 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     podCornice.position.set(cx, baseY + PODIUM_H, cz);
     skylineGroup.add(podCornice);
 
-    // Tier 1: Floors 1–5 (5 × 3.6m = 18.0m -> y = 4.38 .. 22.38m)
+    // Warm linear LED edge-grazer material for recessed vertical corner glass reveals
+    const cornerRevealLedMat = new THREE.MeshStandardMaterial({
+      color: '#fff2dc',
+      emissive: new THREE.Color('#ffc97c'),
+      emissiveIntensity: 2.05,
+      roughness: 0.18,
+      toneMapped: false
+    });
+    moodTargets.push({ mat: cornerRevealLedMat, midnight: 2.1, dusk: 1.5, morning: 0.18 });
+
+    const addCornerEdgeGrazers = (
+      tcx: number,
+      tcz: number,
+      tw: number,
+      td: number,
+      y0: number,
+      th: number
+    ) => {
+      const stripGeo = new THREE.BoxGeometry(0.065, th - 0.32, 0.065);
+      const glassSlotGeo = new THREE.BoxGeometry(0.18, th - 0.24, 0.18);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const rx = tcx + sx * (tw / 2 + 0.04);
+          const rz = tcz + sz * (td / 2 + 0.04);
+          const led = new THREE.Mesh(stripGeo, cornerRevealLedMat);
+          led.position.set(rx, y0 + th / 2, rz);
+          led.rotation.y = Math.PI / 4;
+          skylineGroup.add(led);
+
+          const glassReveal = new THREE.Mesh(glassSlotGeo, balustradeGlassMat);
+          glassReveal.position.set(rx + sx * 0.04, y0 + th / 2, rz + sz * 0.04);
+          glassReveal.rotation.y = Math.PI / 4;
+          skylineGroup.add(glassReveal);
+        }
+      }
+    };
+
+    // Tier 1: Floors 1–5 (5 × 3.6m = 18.0m -> y = 4.38 .. 22.38m) + Structural Steel Diagrid!
     const t1Y = baseY + PODIUM_H;
     const t1H = 5 * FLOOR_H;
     const t1Core = createAlignedTowerCore(w - 0.16, t1H, d - 0.16, 5, 1.46, 8, 10, tower1WinMat);
     t1Core.position.set(cx, t1Y + t1H / 2, cz);
     skylineGroup.add(t1Core);
     populateTier3DFacade(cx, cz, w, d, t1Y, 5, 1.46, 2);
+    populateTierDiagrid(cx, cz, w, d, t1Y, t1H, 3, 3, 2);
+    addCornerEdgeGrazers(cx, cz, w, d, t1Y, t1H);
 
     // Setback Sky-Terrace 1 at Floor 5 (y = 22.38m) — planters cleanly positioned on open terrace deck!
     buildSkyTerrace(
@@ -3335,7 +4128,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       7101
     );
 
-    // Tier 2: Floors 6–7 (2 × 3.6m = 7.2m -> y = 22.38 .. 29.58m), stepped back 1.4m on S & E!
+    // Tier 2: Floors 6–7 (2 × 3.6m = 7.2m -> y = 22.38 .. 29.58m), stepped back 1.4m on S & E + Diagrid!
     const t2W = w - 1.5;
     const t2D = d - 1.4;
     const t2CX = cx - 0.65;
@@ -3346,6 +4139,8 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     t2Core.position.set(t2CX, t2Y + t2H / 2, t2CZ);
     skylineGroup.add(t2Core);
     populateTier3DFacade(t2CX, t2CZ, t2W, t2D, t2Y, 2, 1.46, 1);
+    populateTierDiagrid(t2CX, t2CZ, t2W, t2D, t2Y, t2H, 2, 2, 1);
+    addCornerEdgeGrazers(t2CX, t2CZ, t2W, t2D, t2Y, t2H);
 
     // Recessed Mechanical Louver Floor (y = 29.58 .. 31.58m)
     const mechBandY = t2Y + t2H;
@@ -3357,15 +4152,19 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     const t3W = t2W - 1.3;
     const t3D = t2D - 1.2;
     const t3H = 4.42; // Double-height golden crown penthouse up to 36.0m!
+    const t3CX = t2CX - 0.4;
+    const t3CZ = t2CZ - 0.35;
     const t3Core = createAlignedTowerCore(t3W - 0.14, t3H, t3D - 0.14, 1, 1.46, 8, 10, tower1WinMat);
-    t3Core.position.set(t2CX - 0.4, t3Y + t3H / 2, t2CZ - 0.35);
+    t3Core.position.set(t3CX, t3Y + t3H / 2, t3CZ);
     skylineGroup.add(t3Core);
-    populateTier3DFacade(t2CX - 0.4, t2CZ - 0.35, t3W, t3D, t3Y, 1, 1.46, 1, t3H);
+    populateTier3DFacade(t3CX, t3CZ, t3W, t3D, t3Y, 1, 1.46, 1, t3H);
+    addCornerEdgeGrazers(t3CX, t3CZ, t3W, t3D, t3Y, t3H);
 
-    // Rooftop Mechanical Penthouse, Spinning Fans, BMU Crane, Illuminated Crown & 5.4m Spire!
-    buildRooftopMechanicalAndCrown(t2CX - 0.4, t2CZ - 0.35, t3W, t3D, t3Y + t3H, {
+    // Rooftop Helipad Crown Deck, Chiller Manifolds, Microwave Dish, Spinning Fans, BMU & 5.4m Spire!
+    buildRooftopMechanicalAndCrown(t3CX, t3CZ, t3W, t3D, t3Y + t3H, {
       hasSpire: true,
       hasBMU: true,
+      hasHelipad: true,
       crownHeight: 1.5,
       accentLed: materials.ledWarm
     });
@@ -3374,7 +4173,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   }
 
   // ==========================================================================
-  // TOWER 2 (NORTH-CENTER ARCHITECTURAL TOWER — 30.0m TALL!)
+  // TOWER 2 (NORTH-CENTER LUXURY RESIDENCES — "AURA RESIDENCES", 30.0m TALL!)
   // Footprint: x ∈ [-11.8, -1.6] (10.2m), z ∈ [-17.4, -9.2] (8.2m)
   // ==========================================================================
   {
@@ -3406,6 +4205,27 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     atriumGlass.position.set(cx, baseY + 2.02, cz + d / 2 - 0.02);
     skylineGroup.add(atriumGlass);
 
+    // Illuminated "AURA RESIDENCES" luxury residential canopy sign
+    const resSignTex = materials.createSignTexture('AURA RESIDENCES', 'PRIVATE SKY SUITES · CONCIERGE', {
+      w: 768,
+      h: 128,
+      bg: '#161316',
+      fg: '#faf3e6',
+      accent: '#deb678'
+    });
+    const resSignMat = new THREE.MeshStandardMaterial({
+      map: resSignTex,
+      emissiveMap: resSignTex,
+      emissive: new THREE.Color('#ffe5bc'),
+      emissiveIntensity: 1.2,
+      roughness: 0.2,
+      toneMapped: false
+    });
+    moodTargets.push({ mat: resSignMat, midnight: 1.24, dusk: 0.9, morning: 0.2 });
+    const resSignMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 0.48), resSignMat);
+    resSignMesh.position.set(cx, baseY + 3.88, cz + d / 2 + 0.28);
+    skylineGroup.add(resSignMesh);
+
     for (let px = cx - 4.5; px <= cx + 4.6; px += 1.5) {
       const col = new THREE.Mesh(
         createBeveledBox(0.28, PODIUM_H, 0.42, 0.02, 0.008),
@@ -3418,6 +4238,150 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     podCornice.position.set(cx, baseY + PODIUM_H, cz);
     skylineGroup.add(podCornice);
 
+    /**
+     * Builds a 3D cantilevered projecting residential balcony (local +Z projects outward from facade):
+     * Beveled architectural slab + brass drip edge + warm recessed soffit downlight dot +
+     * tempered glass balustrade (`balustradeGlassMat`) + obsidian posts & brass top handrail +
+     * miniature planter box with botanical foliage cards + human-scale lounge chair silhouette!
+     */
+    const leafPaletteRes = [0x4c7450, 0x3b6141, 0x5c8459, 0x678f60];
+    const addCantileveredBalcony = (
+      wallX: number,
+      floorY: number,
+      wallZ: number,
+      balW: number,
+      balD: number,
+      rotY: number,
+      withChair: boolean,
+      seed: number
+    ) => {
+      const bg = new THREE.Group();
+      bg.position.set(wallX, floorY, wallZ);
+      bg.rotation.y = rotY;
+
+      // Beveled cantilevered structural stone/metal slab + brass outer fascia trim
+      const slab = makeHorizontalBevel(balW, 0.20, balD, 0.04, 0.012, podiumStoneWarm);
+      slab.position.set(0, 0.0, balD / 2);
+      bg.add(slab);
+
+      const dripTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(balW + 0.02, 0.036, 0.025),
+        materials.champagneBrass
+      );
+      dripTrim.position.set(0, 0.02, balD + 0.008);
+      bg.add(dripTrim);
+
+      // Warm recessed soffit downlight dot illuminating balcony below
+      const soffitDot = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.065, 0.065, 0.018, 10),
+        materials.ledWarm
+      );
+      soffitDot.position.set(0, -0.104, balD * 0.56);
+      bg.add(soffitDot);
+
+      // Tempered glass front & side return balustrades (1.06m tall) + obsidian posts + brass top handrail
+      const railH = 1.06;
+      const frontGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(balW - 0.12, railH - 0.06, 0.026),
+        balustradeGlassMat
+      );
+      frontGlass.position.set(0, 0.10 + (railH - 0.06) / 2, balD - 0.05);
+      bg.add(frontGlass);
+
+      const topRailFront = new THREE.Mesh(
+        new THREE.BoxGeometry(balW - 0.04, 0.038, 0.052),
+        materials.champagneBrass
+      );
+      topRailFront.position.set(0, 0.10 + railH, balD - 0.05);
+      bg.add(topRailFront);
+
+      for (const side of [-1, 1]) {
+        const sideGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(0.026, railH - 0.06, balD - 0.08),
+          balustradeGlassMat
+        );
+        sideGlass.position.set(side * (balW / 2 - 0.05), 0.10 + (railH - 0.06) / 2, balD / 2 - 0.02);
+        bg.add(sideGlass);
+
+        const sideRail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.05, 0.038, balD - 0.02),
+          materials.champagneBrass
+        );
+        sideRail.position.set(side * (balW / 2 - 0.05), 0.10 + railH, balD / 2);
+        bg.add(sideRail);
+
+        const cornerPost = new THREE.Mesh(
+          new THREE.BoxGeometry(0.046, railH + 0.02, 0.046),
+          materials.obsidianSteel
+        );
+        cornerPost.position.set(side * (balW / 2 - 0.05), 0.10 + railH / 2, balD - 0.05);
+        bg.add(cornerPost);
+      }
+
+      // Miniature architectural balcony planter box + lush botanical foliage cards
+      const brand = seededRandom(seed);
+      const planterSide = brand() < 0.5 ? -1 : 1;
+      const pLocalX = planterSide * (balW * 0.30);
+      const pLocalZ = balD * 0.64;
+      const planter = makeHorizontalBevel(0.62, 0.34, 0.28, 0.025, 0.008, materials.terracottaDark);
+      planter.position.set(pLocalX, 0.27, pLocalZ);
+      bg.add(planter);
+
+      // Transform local planter foliage coordinates into world space for shared `foliageCards` InstancedMesh
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+      for (let k = 0; k < 3; k++) {
+        const lx = pLocalX + (brand() - 0.5) * 0.38;
+        const lz = pLocalZ + (brand() - 0.5) * 0.18;
+        const wx = wallX + lx * cosR + lz * sinR;
+        const wz = wallZ - lx * sinR + lz * cosR;
+        foliageCards.push({
+          x: wx,
+          y: floorY + 0.54 + brand() * 0.18,
+          z: wz,
+          rx: (brand() - 0.5) * 0.5,
+          ry: brand() * Math.PI * 2,
+          rz: (brand() - 0.5) * 0.5,
+          scale: 0.38 + brand() * 0.16,
+          colorHex: leafPaletteRes[Math.floor(brand() * leafPaletteRes.length)]
+        });
+      }
+
+      // Human-scale low architectural balcony lounge chair silhouette
+      if (withChair && balD >= 0.72) {
+        const chairG = new THREE.Group();
+        chairG.position.set(-planterSide * (balW * 0.22), 0.10, balD * 0.48);
+        chairG.rotation.y = planterSide * 0.36;
+
+        const seatFrame = new THREE.Mesh(
+          createBeveledBox(0.54, 0.08, 0.56, 0.02, 0.006),
+          materials.obsidianSteel
+        );
+        seatFrame.position.y = 0.28;
+        chairG.add(seatFrame);
+
+        const cushion = new THREE.Mesh(
+          createBeveledBox(0.50, 0.075, 0.52, 0.02, 0.008),
+          materials.smokedWalnut
+        );
+        cushion.position.y = 0.34;
+        chairG.add(cushion);
+
+        const backrest = new THREE.Mesh(
+          createBeveledBox(0.50, 0.44, 0.075, 0.02, 0.008),
+          materials.smokedWalnut
+        );
+        backrest.position.set(0, 0.54, -0.22);
+        backrest.rotation.x = -0.28;
+        chairG.add(backrest);
+
+        bg.add(chairG);
+      }
+
+      enableShadows(bg, true, true);
+      skylineGroup.add(bg);
+    };
+
     // Tier 1: Floors 1–5 (5 × 3.6m = 18.0m -> y = 4.38 .. 22.38m)
     const t1Y = baseY + PODIUM_H;
     const t1H = 5 * FLOOR_H;
@@ -3425,6 +4389,32 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     t1Core.position.set(cx, t1Y + t1H / 2, cz);
     skylineGroup.add(t1Core);
     populateTier3DFacade(cx, cz, w, d, t1Y, 5, 1.46, 2);
+
+    // 12 Staggered South Cantilevered Balconies on Tier 1 (wallZ = -9.20, balD = 0.86 -> max Z = -8.34 <= -8.15!)
+    const southRowA = [-9.65, -6.70, -3.75];
+    const southRowB = [-8.35, -5.05, -2.65];
+    for (let fl = 1; fl <= 4; fl++) {
+      const by = t1Y + fl * FLOOR_H;
+      const xs = fl % 2 === 1 ? southRowA : southRowB;
+      xs.forEach((bx, idx) => {
+        addCantileveredBalcony(
+          bx,
+          by,
+          cz + d / 2,
+          2.36,
+          0.86,
+          0,
+          (fl + idx) % 2 === 0,
+          8200 + fl * 31 + idx * 7
+        );
+      });
+    }
+
+    // 4 Staggered East & West Tier 1 Balconies (0.55m deep cleanly within 0.80m inter-tower reveal gaps!)
+    addCantileveredBalcony(cx + w / 2, t1Y + 1 * FLOOR_H, -11.35, 2.25, 0.55, Math.PI / 2, false, 8401);
+    addCantileveredBalcony(cx + w / 2, t1Y + 3 * FLOOR_H, -15.05, 2.25, 0.55, Math.PI / 2, false, 8417);
+    addCantileveredBalcony(cx - w / 2, t1Y + 2 * FLOOR_H, -11.45, 2.25, 0.55, -Math.PI / 2, false, 8433);
+    addCantileveredBalcony(cx - w / 2, t1Y + 4 * FLOOR_H, -15.10, 2.25, 0.55, -Math.PI / 2, false, 8449);
 
     // Setback Sky-Terrace at Floor 5 (y = 22.38m)
     buildSkyTerrace(
@@ -3451,6 +4441,12 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     skylineGroup.add(t2Core);
     populateTier3DFacade(cx, t2CZ, t2W, t2D, t2Y, 2, 1.46, 1);
 
+    // 4 Upper Penthouse Cantilevered Balconies on Tier 2 (South, East & West -> 20 total balconies!)
+    addCantileveredBalcony(-8.65, t2Y + FLOOR_H, t2CZ + t2D / 2, 2.68, 0.92, 0, true, 8501);
+    addCantileveredBalcony(-4.75, t2Y + FLOOR_H, t2CZ + t2D / 2, 2.68, 0.92, 0, true, 8519);
+    addCantileveredBalcony(cx + t2W / 2, t2Y + FLOOR_H, t2CZ + 0.3, 2.48, 0.84, Math.PI / 2, true, 8537);
+    addCantileveredBalcony(cx - t2W / 2, t2Y + FLOOR_H, t2CZ - 0.3, 2.48, 0.84, -Math.PI / 2, true, 8553);
+
     const t2Parapet = makeHorizontalBevel(t2W + 0.25, 0.42, t2D + 0.25, 0.04, 0.012, spandrelMat);
     t2Parapet.position.set(cx, t2Y + t2GlassH + 0.21, t2CZ);
     skylineGroup.add(t2Parapet);
@@ -3466,7 +4462,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   }
 
   // ==========================================================================
-  // TOWER 3 (NORTH-EAST BOUTIQUE TOWER + REAL 3D "NOIR GALLERY" — 27.0m TALL!)
+  // TOWER 3 (NE CONTEMPORARY BOUTIQUE TOWER + "NOIR GALLERY" + 2-STORY SKY-LOGGIA — 27.0m!)
   // Footprint: x ∈ [-0.8, +10.8] (11.6m), z ∈ [-17.4, -9.2] (8.2m)
   // ==========================================================================
   {
@@ -3510,10 +4506,41 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     galCeil.position.set(9.6, baseY + PODIUM_H - 0.12, cz);
     galGroup.add(galCeil);
 
-    // Warm gallery ceiling track light bar
-    const galTrack = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 6.4), materials.ledWarm);
-    galTrack.position.set(9.45, baseY + PODIUM_H - 0.28, cz);
-    galGroup.add(galTrack);
+    // Matte-black ceiling track rail + 7 directional museum track spotlight cans with warm LED optics!
+    const galTrackRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 6.8), materials.matteBlackMetal);
+    galTrackRail.position.set(9.52, baseY + PODIUM_H - 0.26, cz);
+    galGroup.add(galTrackRail);
+
+    const spotStemGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.12, 8);
+    const spotCanGeo = new THREE.CylinderGeometry(0.052, 0.048, 0.18, 12);
+    const spotOpticGeo = new THREE.CircleGeometry(0.044, 10);
+    const spotPositions: [number, number][] = [
+      [-2.55, 0.58],
+      [-1.75, 0.58],
+      [-0.35, 0.58],
+      [0.42, 0.58],
+      [0.92, -0.22],
+      [1.82, 0.58],
+      [2.52, 0.58]
+    ];
+    for (const [szOff, tiltZ] of spotPositions) {
+      const spG = new THREE.Group();
+      spG.position.set(9.52, baseY + PODIUM_H - 0.34, cz + szOff);
+      const stem = new THREE.Mesh(spotStemGeo, materials.matteBlackMetal);
+      stem.position.y = 0.05;
+      spG.add(stem);
+
+      const canHolder = new THREE.Group();
+      canHolder.rotation.z = tiltZ;
+      const can = new THREE.Mesh(spotCanGeo, materials.matteBlackMetal);
+      canHolder.add(can);
+      const optic = new THREE.Mesh(spotOpticGeo, materials.ledWarm);
+      optic.rotation.x = Math.PI / 2;
+      optic.position.y = -0.092;
+      canHolder.add(optic);
+      spG.add(canHolder);
+      galGroup.add(spG);
+    }
 
     // 3 Physical Framed Contemporary Artworks mounted on gallery wall + tiny brass picture lights!
     ([-2.15, 0.0, 2.15] as const).forEach((dz, idx) => {
@@ -3564,6 +4591,73 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     sculpture.position.set(9.72, baseY + 1.44, cz + 0.9);
     galGroup.add(sculpture);
 
+    // Minimalist Black Tufted-Leather Museum Viewing Bench (exact 0.45m human seat height!)
+    const benchGroup = new THREE.Group();
+    benchGroup.position.set(9.48, baseY + 0.12, cz - 0.65);
+    for (const bDz of [-0.66, 0.66]) {
+      const sledLeg = new THREE.Mesh(
+        createBeveledBox(0.46, 0.34, 0.045, 0.01, 0.004),
+        materials.brushedTitanium
+      );
+      sledLeg.position.set(0, 0.17, bDz);
+      benchGroup.add(sledLeg);
+    }
+    const benchFrame = makeHorizontalBevel(0.50, 0.04, 1.58, 0.02, 0.006, materials.obsidianSteel);
+    benchFrame.position.y = 0.35;
+    benchGroup.add(benchFrame);
+    const benchCushion = makeHorizontalBevel(0.52, 0.11, 1.62, 0.03, 0.012, materials.stitchedLeather);
+    benchCushion.position.y = 0.42;
+    benchGroup.add(benchCushion);
+    galGroup.add(benchGroup);
+
+    // Secondary Museum Glass Display Vitrine with Sculpted Titanium/Brass Artifact
+    const vitrineGroup = new THREE.Group();
+    vitrineGroup.position.set(9.76, baseY + 0.12, cz - 2.38);
+    const vitBase = new THREE.Mesh(
+      createBeveledBox(0.58, 0.94, 0.58, 0.02, 0.006),
+      materials.darkMarble
+    );
+    vitBase.position.y = 0.47;
+    vitrineGroup.add(vitBase);
+
+    const vitCollar = makeHorizontalBevel(0.60, 0.035, 0.60, 0.015, 0.004, materials.champagneBrass);
+    vitCollar.position.y = 0.955;
+    vitrineGroup.add(vitCollar);
+
+    const vitArtifactRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.14, 0.026, 12, 24),
+      materials.brushedTitanium
+    );
+    vitArtifactRing.position.set(0, 1.22, 0);
+    vitArtifactRing.rotation.y = 0.65;
+    vitrineGroup.add(vitArtifactRing);
+
+    const vitArtifactCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.085, 0),
+      materials.champagneBrass
+    );
+    vitArtifactCore.position.set(0, 1.22, 0);
+    vitrineGroup.add(vitArtifactCore);
+
+    const vitGlassHood = new THREE.Mesh(
+      new THREE.BoxGeometry(0.54, 0.58, 0.54),
+      balustradeGlassMat
+    );
+    vitGlassHood.position.y = 1.26;
+    vitrineGroup.add(vitGlassHood);
+
+    const vitCap = makeHorizontalBevel(0.56, 0.028, 0.56, 0.01, 0.003, materials.obsidianSteel);
+    vitCap.position.y = 1.56;
+    vitrineGroup.add(vitCap);
+
+    const vitPinSpot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 0.015, 8),
+      materials.ledWarm
+    );
+    vitPinSpot.position.y = 1.545;
+    vitrineGroup.add(vitPinSpot);
+    galGroup.add(vitrineGroup);
+
     // East Face Floor-to-Ceiling Gallery Curtain Glass + Human-Scale Mullions + 2.65m Double Doors!
     const eastGlassX = cx + w / 2; // 10.8
     const galMullionZs = [-17.3, -15.4, -13.6, -11.4, -9.3];
@@ -3575,7 +4669,6 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       m.position.set(eastGlassX, baseY + PODIUM_H / 2, mz);
       galGroup.add(m);
     }
-    // 2.65m tall glass entrance door transom header between z ∈ [-13.6, -11.4]
     const doorTransom = new THREE.Mesh(
       createBeveledBox(0.12, 0.1, 2.2, 0.006, 0.004),
       materials.obsidianSteel
@@ -3583,7 +4676,6 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     doorTransom.position.set(eastGlassX, baseY + 2.68, -12.5);
     galGroup.add(doorTransom);
 
-    // Twin vertical brass pull handles on the 2.65m gallery entrance doors
     for (const hz of [-12.64, -12.36]) {
       const handle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.014, 0.014, 0.85, 8),
@@ -3664,13 +4756,165 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     enableShadows(galGroup, true, true);
     skylineGroup.add(galGroup);
 
-    // Tier 1: Floors 1–4 (4 × 3.6m = 14.4m -> y = 4.38 .. 18.78m)
-    const t1Y = baseY + PODIUM_H;
-    const t1H = 4 * FLOOR_H;
-    const t1Core = createAlignedTowerCore(w - 0.16, t1H, d - 0.16, 4, 1.45, 8, 10, tower3WinMat);
-    t1Core.position.set(cx, t1Y + t1H / 2, cz);
-    skylineGroup.add(t1Core);
-    populateTier3DFacade(cx, cz, w, d, t1Y, 4, 1.45, 2);
+    /** Adds a deep fluted/chamfered architectural bronze-stone vertical pier + brass reveal spline */
+    const addFlutedBronzePier = (
+      px: number,
+      y0: number,
+      pz: number,
+      ph: number,
+      rotY: number
+    ) => {
+      const pg = new THREE.Group();
+      pg.position.set(px, y0 + ph / 2, pz);
+      pg.rotation.y = rotY;
+
+      const mainShaft = new THREE.Mesh(
+        createBeveledBox(0.46, ph, 0.44, 0.04, 0.016),
+        bronzeStonePierMat
+      );
+      pg.add(mainShaft);
+
+      // Twin chamfered side flutes for deep architectural shadow relief
+      for (const side of [-1, 1]) {
+        const flute = new THREE.Mesh(
+          createBeveledBox(0.11, ph - 0.08, 0.34, 0.02, 0.008),
+          bronzeStonePierMat
+        );
+        flute.position.set(side * 0.26, 0, -0.03);
+        pg.add(flute);
+      }
+
+      const brassSpline = new THREE.Mesh(
+        new THREE.BoxGeometry(0.042, ph - 0.12, 0.04),
+        materials.champagneBrass
+      );
+      brassSpline.position.set(0, 0, 0.23);
+      pg.add(brassSpline);
+
+      enableShadows(pg, true, true);
+      skylineGroup.add(pg);
+    };
+
+    // --- TIER 1 WITH DRAMATIC 2-STORY RECESSED SE CORNER SKY-LOGGIA CUTOUT (Floors 2–3)! ---
+    const t1Y = baseY + PODIUM_H; // 4.38m
+    const t1H = 4 * FLOOR_H; // 14.4m -> top at 18.78m
+
+    // Floor 1 (y = 4.38 .. 7.98m): Full footprint base floor supporting the Sky-Loggia terrace above
+    const f1Core = createAlignedTowerCore(w - 0.16, FLOOR_H, d - 0.16, 1, 1.45, 8, 10, tower3WinMat);
+    f1Core.position.set(cx, t1Y + FLOOR_H / 2, cz);
+    skylineGroup.add(f1Core);
+    populateTier3DFacade(cx, cz, w, d, t1Y, 1, 1.45, 1);
+
+    // Floors 2–3 (y = 7.98 .. 15.18m, 7.2m tall): Carve out 4.0m × 3.4m SE Sky-Loggia (x ∈ [6.8, 10.8], z ∈ [-12.6, -9.2])!
+    const loggiaY = t1Y + FLOOR_H; // 7.98m
+    const loggiaH = 2 * FLOOR_H; // 7.2m -> 15.18m
+    // West main wing (x ∈ [-0.8, 6.8], w = 7.6, cx = 3.0; z ∈ [-17.4, -9.2], d = 8.2)
+    const midWestCore = createAlignedTowerCore(7.6 - 0.14, loggiaH, d - 0.16, 2, 1.45, 8, 10, tower3WinMat);
+    midWestCore.position.set(3.0, loggiaY + loggiaH / 2, cz);
+    skylineGroup.add(midWestCore);
+    populateTier3DFacade(3.0, cz, 7.6, d, loggiaY, 2, 1.45, 1);
+
+    // NE rear wing behind Sky-Loggia (x ∈ [6.65, 10.8], w = 4.15, cx = 8.725; z ∈ [-17.4, -12.6], d = 4.8, cz = -15.0)
+    const midNECore = createAlignedTowerCore(4.15 - 0.14, loggiaH, 4.8 - 0.16, 2, 1.45, 8, 10, tower3WinMat);
+    midNECore.position.set(8.725, loggiaY + loggiaH / 2, -15.0);
+    skylineGroup.add(midNECore);
+    populateTier3DFacade(8.725, -15.0, 4.15, 4.8, loggiaY, 2, 1.45, 1);
+
+    // Floor 4 (y = 15.18 .. 18.78m): Full footprint cantilevering cleanly back above the 2-story Sky-Loggia!
+    const f4Y = t1Y + 3 * FLOOR_H; // 15.18m
+    const f4Core = createAlignedTowerCore(w - 0.16, FLOOR_H, d - 0.16, 1, 1.45, 8, 10, tower3WinMat);
+    f4Core.position.set(cx, f4Y + FLOOR_H / 2, cz);
+    skylineGroup.add(f4Core);
+    populateTier3DFacade(cx, cz, w, d, f4Y, 1, 1.45, 1);
+
+    // --- INSIDE THE 2-STORY SE SKY-LOGGIA (x ∈ [6.8, 10.8], z ∈ [-12.6, -9.2], y ∈ [7.98, 15.18]) ---
+    const loggiaGroup = new THREE.Group();
+    // Honed basalt terrace paving deck at y = 8.04m
+    const loggiaDeck = makeHorizontalBevel(3.96, 0.12, 3.36, 0.03, 0.01, materials.honedBasalt);
+    loggiaDeck.position.set(8.8, loggiaY + 0.06, -10.9);
+    loggiaGroup.add(loggiaDeck);
+
+    // Warm slatted smoked-walnut ceiling soffit at y = 15.06m + 3 recessed warm LED linear grazers
+    const loggiaSoffit = makeHorizontalBevel(3.96, 0.10, 3.36, 0.03, 0.008, materials.smokedWalnut);
+    loggiaSoffit.position.set(8.8, loggiaY + loggiaH - 0.06, -10.9);
+    loggiaGroup.add(loggiaSoffit);
+
+    for (let sx = 7.25; sx <= 10.35; sx += 0.44) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 3.16), materials.smokedWalnut);
+      slat.position.set(sx, loggiaY + loggiaH - 0.14, -10.9);
+      loggiaGroup.add(slat);
+    }
+    for (const lx of [7.65, 8.80, 9.95]) {
+      const soffitLed = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.035, 2.75), materials.ledWarm);
+      soffitLed.position.set(lx, loggiaY + loggiaH - 0.16, -10.9);
+      loggiaGroup.add(soffitLed);
+    }
+
+    // Tempered glass perimeter guardrails + brass handrails + warm floor cove LED along South & East loggia edges
+    const lgRailH = 1.16;
+    const lgGlassSouth = new THREE.Mesh(new THREE.BoxGeometry(3.55, lgRailH, 0.03), balustradeGlassMat);
+    lgGlassSouth.position.set(8.68, loggiaY + 0.12 + lgRailH / 2, -9.36);
+    loggiaGroup.add(lgGlassSouth);
+    const lgRailSouth = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.045, 0.06), materials.champagneBrass);
+    lgRailSouth.position.set(8.68, loggiaY + 0.12 + lgRailH, -9.36);
+    loggiaGroup.add(lgRailSouth);
+    const lgLedSouth = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.04, 0.045), materials.ledWarm);
+    lgLedSouth.position.set(8.68, loggiaY + 0.15, -9.44);
+    loggiaGroup.add(lgLedSouth);
+
+    const lgGlassEast = new THREE.Mesh(new THREE.BoxGeometry(0.03, lgRailH, 3.05), balustradeGlassMat);
+    lgGlassEast.position.set(10.64, loggiaY + 0.12 + lgRailH / 2, -10.98);
+    loggiaGroup.add(lgGlassEast);
+    const lgRailEast = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.045, 3.12), materials.champagneBrass);
+    lgRailEast.position.set(10.64, loggiaY + 0.12 + lgRailH, -10.98);
+    loggiaGroup.add(lgRailEast);
+    const lgLedEast = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.04, 2.95), materials.ledWarm);
+    lgLedEast.position.set(10.56, loggiaY + 0.15, -10.98);
+    loggiaGroup.add(lgLedEast);
+
+    // Sculptural Dark-Marble & Brass Terrace Planter + Glowing 2-Story Sky-Loggia Specimen Tree!
+    const lgPlanter = makeHorizontalBevel(1.36, 0.62, 1.36, 0.06, 0.016, materials.darkMarble);
+    lgPlanter.position.set(8.95, loggiaY + 0.42, -10.75);
+    loggiaGroup.add(lgPlanter);
+    const lgPlanterRim = makeHorizontalBevel(1.42, 0.045, 1.42, 0.06, 0.01, materials.champagneBrass);
+    lgPlanterRim.position.set(8.95, loggiaY + 0.74, -10.75);
+    loggiaGroup.add(lgPlanterRim);
+
+    for (const [ux, uz] of [
+      [8.62, -10.45],
+      [9.28, -11.05]
+    ]) {
+      const uplight = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.075, 0.025, 10),
+        materials.ledWarm
+      );
+      uplight.position.set(ux, loggiaY + 0.75, uz);
+      loggiaGroup.add(uplight);
+    }
+
+    const loggiaTree = buildBranchedStreetTree(
+      8.95,
+      loggiaY + 0.72,
+      -10.75,
+      0.94,
+      7599,
+      false,
+      materials,
+      foliageCards
+    );
+    loggiaGroup.add(loggiaTree);
+    enableShadows(loggiaGroup, true, true);
+    skylineGroup.add(loggiaGroup);
+
+    // Deep Fluted / Chamfered Architectural Bronze-Stone Vertical Piers across Tier 1 (including dramatic SE Sky-Loggia column!)
+    for (const px of [-0.62, 2.25, 5.15, 6.82]) {
+      addFlutedBronzePier(px, t1Y, cz + d / 2 + 0.14, t1H, 0);
+    }
+    // Soaring SE Corner Chamfered Bronze-Stone Pier rising continuously through the 2-story Sky-Loggia!
+    addFlutedBronzePier(10.66, t1Y, -9.34, t1H, Math.PI / 4);
+    for (const pz of [-12.62, -15.0, -17.22]) {
+      addFlutedBronzePier(cx + w / 2 + 0.14, t1Y, pz, t1H, Math.PI / 2);
+    }
 
     // Setback Sky-Terrace at Floor 4 (y = 18.78m)
     buildSkyTerrace(
@@ -3699,6 +4943,14 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     skylineGroup.add(t2Core);
     populateTier3DFacade(t2CX, t2CZ, t2W, t2D, t2Y, 2, 1.45, 1);
 
+    // Upper Tier 2 matching fluted bronze-stone piers
+    for (const px of [t2CX - t2W / 2 + 0.18, t2CX, t2CX + t2W / 2 - 0.18]) {
+      addFlutedBronzePier(px, t2Y, t2CZ + t2D / 2 + 0.12, t2GlassH + 0.9, 0);
+    }
+    for (const pz of [t2CZ - t2D / 2 + 0.22, t2CZ + t2D / 2 - 0.22]) {
+      addFlutedBronzePier(t2CX + t2W / 2 + 0.12, t2Y, pz, t2GlassH + 0.9, Math.PI / 2);
+    }
+
     const t3Parapet = makeHorizontalBevel(t2W + 0.28, 1.02, t2D + 0.28, 0.04, 0.015, spandrelMat);
     t3Parapet.position.set(t2CX, t2Y + t2GlassH + 0.51, t2CZ);
     skylineGroup.add(t3Parapet);
@@ -3714,7 +4966,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   }
 
   // ==========================================================================
-  // TOWER 4 (WEST FLANK BOUTIQUE TOWER + "KINETIC ROASTERY · COFFEE" — 24.0m!)
+  // TOWER 4 (WEST FLANK BOUTIQUE LOFT TOWER + "KINETIC ROASTERY" — 24.0m!)
   // Footprint: x ∈ [-21.4, -12.6] (8.8m), z ∈ [-8.4, +7.8] (16.2m)
   // ==========================================================================
   {
@@ -3785,13 +5037,123 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     barMarbleTop.position.set(-16.8, baseY + 1.02, 4.45);
     cafeGroup.add(barMarbleTop);
 
-    // Gleaming Twin-Group Chrome Espresso Machine + Warm Backlit Coffee Bean Shelves
+    // Gleaming Twin-Group Chrome Espresso Machine + Twin Bean Grinders + Brass Pour-Over Drip Rack
     const espressoBody = new THREE.Mesh(
       createBeveledBox(1.05, 0.48, 0.52, 0.03, 0.01),
       materials.chromePolished
     );
     espressoBody.position.set(-16.5, baseY + 1.28, 4.42);
     cafeGroup.add(espressoBody);
+
+    for (const gx of [-17.45, -17.82]) {
+      const grinderBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.11, 0.28, 12),
+        materials.matteBlackMetal
+      );
+      grinderBase.position.set(gx, baseY + 1.19, 4.44);
+      cafeGroup.add(grinderBase);
+      const hopper = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.055, 0.22, 12),
+        balustradeGlassMat
+      );
+      hopper.position.set(gx, baseY + 1.44, 4.44);
+      cafeGroup.add(hopper);
+    }
+
+    const pourOverBar = createTubeStrut(
+      [
+        [-15.65, baseY + 1.05, 4.48],
+        [-15.65, baseY + 1.42, 4.48],
+        [-14.85, baseY + 1.42, 4.48],
+        [-14.85, baseY + 1.05, 4.48]
+      ],
+      0.016,
+      materials.champagneBrass,
+      10,
+      6
+    );
+    cafeGroup.add(pourOverBar);
+
+    // Twin 3-Tier Backlit Espresso Wall Shelving Units + 18 Physical Specialty Coffee Canisters!
+    const canisterBodyGeo = new THREE.CylinderGeometry(0.072, 0.072, 0.21, 12);
+    const canisterLidGeo = new THREE.CylinderGeometry(0.076, 0.076, 0.032, 12);
+    for (const shelfCX of [-19.35, -14.25]) {
+      // Vertical black-steel wall standards
+      for (const sxOff of [-0.74, 0.74]) {
+        const upright = new THREE.Mesh(
+          new THREE.BoxGeometry(0.04, 1.42, 0.05),
+          materials.obsidianSteel
+        );
+        upright.position.set(shelfCX + sxOff, baseY + 1.88, 2.22);
+        cafeGroup.add(upright);
+      }
+      // 3 Floating walnut shelves + warm recessed LED cove strips + 3 canisters per shelf
+      [1.34, 1.84, 2.34].forEach((sy, tierIdx) => {
+        const plank = makeHorizontalBevel(1.68, 0.045, 0.34, 0.015, 0.005, materials.smokedWalnut);
+        plank.position.set(shelfCX, baseY + sy, 2.34);
+        cafeGroup.add(plank);
+
+        const shelfLed = new THREE.Mesh(
+          new THREE.BoxGeometry(1.56, 0.022, 0.03),
+          materials.ledWarm
+        );
+        shelfLed.position.set(shelfCX, baseY + sy + 0.025, 2.21);
+        cafeGroup.add(shelfLed);
+
+        [-0.48, 0.0, 0.48].forEach((cxOff, cIdx) => {
+          const canMatChoice =
+            (tierIdx + cIdx) % 3 === 0
+              ? materials.champagneBrass
+              : (tierIdx + cIdx) % 3 === 1
+                ? materials.matteBlackMetal
+                : briseSoleilBronzeMat;
+          const canBody = new THREE.Mesh(canisterBodyGeo, canMatChoice);
+          canBody.position.set(shelfCX + cxOff, baseY + sy + 0.128, 2.36);
+          cafeGroup.add(canBody);
+
+          const canLid = new THREE.Mesh(canisterLidGeo, materials.champagneBrass);
+          canLid.position.set(shelfCX + cxOff, baseY + sy + 0.245, 2.36);
+          cafeGroup.add(canLid);
+        });
+      });
+    }
+
+    // 4 Human-Scale Leather & Brass Counter Barstools (exact 0.68m seat height along bar counter z = 5.24!)
+    const stoolLegGeo = new THREE.CylinderGeometry(0.013, 0.011, 0.66, 8);
+    const stoolRingGeo = new THREE.TorusGeometry(0.155, 0.011, 6, 18);
+    stoolRingGeo.rotateX(Math.PI / 2);
+    for (const bsX of [-18.45, -17.35, -16.25, -15.15]) {
+      const sg = new THREE.Group();
+      sg.position.set(bsX, baseY + 0.10, 5.24);
+
+      for (const lx of [-0.14, 0.14]) {
+        for (const lz of [-0.14, 0.14]) {
+          const leg = new THREE.Mesh(stoolLegGeo, materials.obsidianSteel);
+          leg.position.set(lx, 0.33, lz);
+          sg.add(leg);
+        }
+      }
+      const footRing = new THREE.Mesh(stoolRingGeo, materials.champagneBrass);
+      footRing.position.y = 0.23;
+      sg.add(footRing);
+
+      const seat = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.19, 0.18, 0.065, 18),
+        materials.stitchedLeather
+      );
+      seat.position.y = 0.67;
+      sg.add(seat);
+
+      const lowBack = new THREE.Mesh(
+        createBeveledBox(0.32, 0.14, 0.042, 0.015, 0.006),
+        materials.smokedWalnut
+      );
+      lowBack.position.set(0, 0.78, 0.17);
+      lowBack.rotation.x = 0.14;
+      sg.add(lowBack);
+
+      cafeGroup.add(sg);
+    }
 
     const menuTex = materials.createSignTexture('KINETIC ROASTERY', 'POUR OVER · SINGLE ORIGIN · ESPRESSO', {
       w: 768,
@@ -3837,7 +5199,6 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       m.position.set(mx, baseY + PODIUM_H / 2, southFaceZ);
       cafeGroup.add(m);
     }
-    // 2.65m entrance door transom header on South storefront
     const cafeDoorHeader = new THREE.Mesh(
       createBeveledBox(1.85, 0.1, 0.14, 0.006, 0.004),
       materials.obsidianSteel
@@ -3876,6 +5237,33 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       );
       m.position.set(eastFaceX, baseY + PODIUM_H / 2, mz);
       cafeGroup.add(m);
+    }
+
+    // Subtle Warm Up/Down Architectural Brass Cylinder Wall Sconces on Storefront & Patio Pilasters!
+    const sconceBodyGeo = new THREE.CylinderGeometry(0.048, 0.048, 0.28, 12);
+    const sconceCapGeo = new THREE.CylinderGeometry(0.044, 0.044, 0.02, 10);
+    const addPatioWallSconce = (sx: number, sy: number, sz: number, outX: number, outZ: number) => {
+      const scG = new THREE.Group();
+      scG.position.set(sx + outX * 0.08, sy, sz + outZ * 0.08);
+      const backBracket = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.06, 0.08),
+        materials.obsidianSteel
+      );
+      backBracket.position.set(-outX * 0.04, 0, -outZ * 0.04);
+      scG.add(backBracket);
+      scG.add(new THREE.Mesh(sconceBodyGeo, materials.champagneBrass));
+      for (const endSide of [-1, 1]) {
+        const lens = new THREE.Mesh(sconceCapGeo, materials.ledWarm);
+        lens.position.y = endSide * 0.142;
+        scG.add(lens);
+      }
+      cafeGroup.add(scG);
+    };
+    for (const scX of [-21.0, -17.64, -15.96, -12.64]) {
+      addPatioWallSconce(scX, baseY + 2.18, southFaceZ + 0.04, 0, 1);
+    }
+    for (const scZ of [2.12, 5.85, -0.8, -4.4]) {
+      addPatioWallSconce(eastFaceX + 0.04, baseY + 2.18, scZ, 1, 0);
     }
 
     // Cantilevered matte-black steel canopy at exact y = 3.18m (matching AURA CLUB canopy!)
@@ -3973,6 +5361,134 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     enableShadows(cafeGroup, true, true);
     skylineGroup.add(cafeGroup);
 
+    /**
+     * Populates warm bronze vertical Brise-Soleil sun-breaker louver screens into `bronzeLouvers`
+     * (1 single InstancedMesh!) across alternating architectural bays on Tower 4!
+     */
+    const addBriseSoleilBayScreen = (
+      bx: number,
+      y0: number,
+      bz: number,
+      bayWidth: number,
+      screenH: number,
+      facingEast: boolean
+    ) => {
+      const bladeCount = 5;
+      for (let i = 0; i < bladeCount; i++) {
+        const off = ((i + 0.5) / bladeCount - 0.5) * (bayWidth - 0.22);
+        if (facingEast) {
+          bronzeLouvers.push({
+            x: bx + 0.22,
+            y: y0 + screenH / 2,
+            z: bz + off,
+            sx: 0.16,
+            sy: screenH - 0.26,
+            sz: 0.042,
+            ry: 0.58
+          });
+        } else {
+          bronzeLouvers.push({
+            x: bx + off,
+            y: y0 + screenH / 2,
+            z: bz + 0.22,
+            sx: 0.042,
+            sy: screenH - 0.26,
+            sz: 0.16,
+            ry: -0.58
+          });
+        }
+      }
+      // Top & bottom bronze architectural outrigger tie-bars
+      for (const ty of [y0 + 0.16, y0 + screenH - 0.16]) {
+        if (facingEast) {
+          bronzeLouvers.push({
+            x: bx + 0.14,
+            y: ty,
+            z: bz,
+            sx: 0.24,
+            sy: 0.048,
+            sz: bayWidth - 0.12
+          });
+        } else {
+          bronzeLouvers.push({
+            x: bx,
+            y: ty,
+            z: bz + 0.14,
+            sx: bayWidth - 0.12,
+            sy: 0.048,
+            sz: 0.24
+          });
+        }
+      }
+    };
+
+    /** Builds industrial-chic matte-steel balcony catwalks + knee braces + Juliette railings (local +Z out) */
+    const addLoftSteelCatwalk = (
+      wx: number,
+      fy: number,
+      wz: number,
+      catW: number,
+      catD: number,
+      rotY: number
+    ) => {
+      const cg = new THREE.Group();
+      cg.position.set(wx, fy, wz);
+      cg.rotation.y = rotY;
+
+      // Steel channel catwalk deck + diagonal structural knee-brace brackets
+      const deck = makeHorizontalBevel(catW, 0.11, catD, 0.02, 0.008, materials.obsidianSteel);
+      deck.position.set(0, 0, catD / 2);
+      cg.add(deck);
+
+      const bracketCount = Math.max(2, Math.round(catW / 1.8));
+      for (let i = 0; i <= bracketCount; i++) {
+        const kx = -catW / 2 + 0.18 + (i / bracketCount) * (catW - 0.36);
+        const knee = new THREE.Mesh(
+          new THREE.BoxGeometry(0.045, 0.42, 0.045),
+          materials.obsidianSteel
+        );
+        knee.position.set(kx, -0.18, catD * 0.48);
+        knee.rotation.x = 0.76;
+        cg.add(knee);
+
+        const post = new THREE.Mesh(
+          new THREE.BoxGeometry(0.038, 1.04, 0.038),
+          materials.obsidianSteel
+        );
+        post.position.set(kx, 0.56, catD - 0.035);
+        cg.add(post);
+      }
+
+      // Horizontal Juliette steel tension rods + brushed champagne-brass top handrail
+      for (const ry of [0.34, 0.62, 0.88]) {
+        const rod = new THREE.Mesh(
+          new THREE.BoxGeometry(catW - 0.06, 0.018, 0.018),
+          materials.obsidianSteel
+        );
+        rod.position.set(0, ry, catD - 0.035);
+        cg.add(rod);
+      }
+      const brassTop = new THREE.Mesh(
+        new THREE.BoxGeometry(catW - 0.02, 0.036, 0.048),
+        materials.champagneBrass
+      );
+      brassTop.position.set(0, 1.08, catD - 0.035);
+      cg.add(brassTop);
+
+      // Side return bars
+      for (const side of [-1, 1]) {
+        const sideTop = new THREE.Mesh(
+          new THREE.BoxGeometry(0.044, 0.036, catD),
+          materials.champagneBrass
+        );
+        sideTop.position.set(side * (catW / 2 - 0.03), 1.08, catD / 2);
+        cg.add(sideTop);
+      }
+
+      enableShadows(cg, true, true);
+      skylineGroup.add(cg);
+    };
+
     // Tier 1: Floors 1–3 (3 × 3.6m = 10.8m -> y = 4.38 .. 15.18m)
     const t1Y = baseY + PODIUM_H;
     const t1H = 3 * FLOOR_H;
@@ -3980,6 +5496,25 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     t1Core.position.set(cx, t1Y + t1H / 2, cz);
     skylineGroup.add(t1Core);
     populateTier3DFacade(cx, cz, w, d, t1Y, 3, 1.48, 1);
+
+    // Alternating Warm Bronze Vertical Brise-Soleil Sun-Breaker Screens on East & South faces of Tier 1
+    for (let fl = 0; fl < 3; fl++) {
+      const fy = t1Y + fl * FLOOR_H;
+      const eastBays = fl % 2 === 0 ? [-6.18, -1.76, 2.66, 7.06] : [-4.71, -0.29, 4.13];
+      for (const bz of eastBays) {
+        addBriseSoleilBayScreen(eastFaceX, fy, bz, 1.42, FLOOR_H, true);
+      }
+      const southBays = fl % 2 === 0 ? [-19.93, -17.0, -14.07] : [-18.46, -15.53];
+      for (const bx of southBays) {
+        addBriseSoleilBayScreen(bx, fy, southFaceZ, 1.42, FLOOR_H, false);
+      }
+    }
+
+    // Architectural Steel Balcony Catwalks / Juliette Railings on Boutique Loft Floors (x <= -12.10, 100% outside gym!)
+    addLoftSteelCatwalk(-17.0, t1Y + FLOOR_H, southFaceZ, 5.6, 0.50, 0);
+    addLoftSteelCatwalk(-17.0, t1Y + 2 * FLOOR_H, southFaceZ, 5.6, 0.50, 0);
+    addLoftSteelCatwalk(eastFaceX, t1Y + FLOOR_H, 3.4, 5.8, 0.48, Math.PI / 2);
+    addLoftSteelCatwalk(eastFaceX, t1Y + 2 * FLOOR_H, -3.2, 5.8, 0.48, Math.PI / 2);
 
     // Setback Sky-Terrace at Floor 3 (y = 15.18m)
     buildSkyTerrace(
@@ -4009,6 +5544,16 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     skylineGroup.add(t2Core);
     populateTier3DFacade(t2CX, t2CZ, t2W, t2D, t2Y, 2, 1.48, 1);
 
+    // Upper Tier 2 Brise-Soleil bronze louver bays + upper loft Juliette catwalks
+    for (const bz of [-5.2, -0.8, 3.6]) {
+      addBriseSoleilBayScreen(t2CX + t2W / 2, t2Y, bz, 1.42, t2GlassH, true);
+    }
+    for (const bx of [-19.4, -15.7]) {
+      addBriseSoleilBayScreen(bx, t2Y, t2CZ + t2D / 2, 1.42, t2GlassH, false);
+    }
+    addLoftSteelCatwalk(t2CX, t2Y + FLOOR_H, t2CZ + t2D / 2, 4.6, 0.52, 0);
+    addLoftSteelCatwalk(t2CX + t2W / 2, t2Y + FLOOR_H, t2CZ + 1.2, 4.8, 0.50, Math.PI / 2);
+
     const t4Parapet = makeHorizontalBevel(t2W + 0.28, 1.62, t2D + 0.28, 0.04, 0.015, spandrelMat);
     t4Parapet.position.set(t2CX, t2Y + t2GlassH + 0.81, t2CZ);
     skylineGroup.add(t4Parapet);
@@ -4023,7 +5568,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
     addCollider(-21.5, -12.5, -8.5, 7.9);
   }
 
-  // --- BAKE ALL 4 SKYSCRAPERS' 3D SPANDRELS, FINS, TRIMS & LOUVERS INTO 4 ULTRA-LEAN INSTANCED MESHES! ---
+  // --- BAKE ALL 4 SKYSCRAPERS' 3D SPANDRELS, FINS, TRIMS, LOUVERS, DIAGRID & BRISE-SOLEIL INTO ULTRA-LEAN INSTANCED MESHES! ---
   const buildInstancedBoxes = (
     list: BoxInstance[],
     mat: THREE.Material,
@@ -4047,6 +5592,8 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   skylineGroup.add(buildInstancedBoxes(verticalFins, finMat, true));
   skylineGroup.add(buildInstancedBoxes(metallicTrims, materials.champagneBrass, false));
   skylineGroup.add(buildInstancedBoxes(louverBlades, louverMat, false));
+  skylineGroup.add(buildInstancedBoxes(diagridStruts, diagridSteelMat, true));
+  skylineGroup.add(buildInstancedBoxes(bronzeLouvers, briseSoleilBronzeMat, true));
 
   group.add(skylineGroup);
 
@@ -4897,7 +6444,194 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   streetscapeGroup.add(bikeDockGroup);
   addCollider(11.55, 12.7, 0.1, 2.6);
 
+  // --- H) 2 CAST-IRON STREET STEAM VENTS + 18 RISING TRANSLUCENT URBAN STEAM WISPS ---
+  const steamVentGlowMat = new THREE.MeshStandardMaterial({
+    color: '#382414',
+    emissive: new THREE.Color('#ffb458'),
+    emissiveIntensity: 0.95,
+    roughness: 0.5
+  });
+  moodTargets.push({ mat: steamVentGlowMat, midnight: 0.98, dusk: 0.72, morning: 0.12 });
+
+  const steamVentCoords: [number, number, number][] = [
+    [-7.85, 10.28, 0], // South Avenue curb apron beside (-8.6, 9.48) streetlamp & Hero GT Coupe
+    [13.32, 3.55, Math.PI / 2] // East Avenue curb apron directly beneath (12.45, 3.8) streetlamp arm
+  ];
+
+  const ventOuterGeo = createBeveledBox(0.96, 0.028, 0.62, 0.025, 0.008);
+  const ventPitGeo = new THREE.BoxGeometry(0.82, 0.02, 0.48);
+  const ventGlowGeo = new THREE.PlaneGeometry(0.76, 0.42);
+  ventGlowGeo.rotateX(-Math.PI / 2);
+  const ventBarGeo = new THREE.BoxGeometry(0.80, 0.022, 0.028);
+  const ventRibGeo = new THREE.BoxGeometry(0.028, 0.024, 0.48);
+  const ventBoltGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.034, 6);
+
+  for (const [vx, vz, vrot] of steamVentCoords) {
+    const vg = new THREE.Group();
+    vg.position.set(vx, ROAD_MARKING_Y + 0.004, vz);
+    vg.rotation.y = vrot;
+
+    const frame = new THREE.Mesh(ventOuterGeo, materials.obsidianSteel);
+    frame.position.y = 0.012;
+    vg.add(frame);
+
+    const pit = new THREE.Mesh(ventPitGeo, materials.matteBlackMetal);
+    pit.position.y = 0.006;
+    vg.add(pit);
+
+    const underGlow = new THREE.Mesh(ventGlowGeo, steamVentGlowMat);
+    underGlow.position.y = 0.017;
+    vg.add(underGlow);
+
+    for (let s = -0.19; s <= 0.195; s += 0.048) {
+      const bar = new THREE.Mesh(ventBarGeo, materials.obsidianSteel);
+      bar.position.set(0, 0.022, s);
+      vg.add(bar);
+    }
+    for (const rx of [-0.24, 0.24]) {
+      const rib = new THREE.Mesh(ventRibGeo, materials.obsidianSteel);
+      rib.position.set(rx, 0.022, 0);
+      vg.add(rib);
+    }
+    for (const bx of [-0.42, 0.42]) {
+      for (const bz of [-0.25, 0.25]) {
+        const bolt = new THREE.Mesh(ventBoltGeo, materials.brushedTitanium);
+        bolt.position.set(bx, 0.018, bz);
+        vg.add(bolt);
+      }
+    }
+    vg.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        o.receiveShadow = true;
+      }
+    });
+    streetscapeGroup.add(vg);
+  }
+
   group.add(streetscapeGroup);
+
+  // 18 Rising Translucent Urban Steam Wisps (9 per vent, LAYER_NO_REFLECT, excluded from mergeStaticMeshes)
+  const STEAM_WISP_COUNT = 18;
+  const steamWispsGroup = new THREE.Group();
+  steamWispsGroup.name = 'MetropolisUrbanSteamWisps';
+  const steamWispGeo = new THREE.PlaneGeometry(1.0, 1.0);
+  const steamRand = seededRandom(55109);
+
+  interface UrbanSteamWisp {
+    mesh: THREE.Mesh;
+    uniforms: {
+      uOpacity: { value: number };
+      uRoll: { value: number };
+      uSeed: { value: number };
+      uWarmColor: { value: THREE.Color };
+      uCoolColor: { value: THREE.Color };
+      uAmberScatter: { value: number };
+    };
+    ventX: number;
+    ventZ: number;
+    offsetX: number;
+    offsetZ: number;
+    phase: number;
+    riseSpeed: number;
+    maxHeight: number;
+    driftAngle: number;
+    spinSpeed: number;
+    baseScale: number;
+  }
+  const steamWisps: UrbanSteamWisp[] = [];
+  const sharedSteamWarmColor = new THREE.Color('#ffd394');
+  const sharedSteamCoolColor = new THREE.Color('#b8cae4');
+
+  const steamVertexShader = /* glsl */ `
+    uniform float uRoll;
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      float c = cos( uRoll );
+      float s = sin( uRoll );
+      vec2 rPos = vec2( position.x * c - position.y * s, position.x * s + position.y * c );
+      vec3 worldCenter = modelMatrix[3].xyz;
+      float sx = length( modelMatrix[0].xyz );
+      float sy = length( modelMatrix[1].xyz );
+      vec3 camRight = vec3( viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0] );
+      vec3 camUp = vec3( viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1] );
+      vec3 worldPos = worldCenter + camRight * ( rPos.x * sx ) + camUp * ( rPos.y * sy );
+      gl_Position = projectionMatrix * viewMatrix * vec4( worldPos, 1.0 );
+    }
+  `;
+
+  const steamFragmentShader = /* glsl */ `
+    uniform float uOpacity;
+    uniform float uSeed;
+    uniform vec3 uWarmColor;
+    uniform vec3 uCoolColor;
+    uniform float uAmberScatter;
+    varying vec2 vUv;
+    void main() {
+      vec2 p = ( vUv - 0.5 ) * 2.0;
+      float r = length( p );
+      if ( r > 0.98 ) discard;
+
+      // Multi-lobe organic billowing vapor puff density (silky 0.0 edge falloff!)
+      float lobe1 = smoothstep( 0.92, 0.08, length( p - vec2( -0.16 * sin( uSeed ), -0.10 ) ) );
+      float lobe2 = smoothstep( 0.84, 0.10, length( p - vec2( 0.18 * cos( uSeed * 1.7 ), 0.14 ) ) );
+      float lobe3 = smoothstep( 0.78, 0.12, length( p - vec2( 0.06, -0.18 * cos( uSeed * 2.3 ) ) ) );
+      float swirl = 0.78 + 0.22 * sin( p.x * 4.6 + uSeed * 3.1 ) * cos( p.y * 4.2 - uSeed * 2.4 );
+      float edgeMask = smoothstep( 0.98, 0.28, r );
+      float density = ( lobe1 * 0.45 + lobe2 * 0.35 + lobe3 * 0.30 ) * swirl * edgeMask;
+
+      float alpha = density * uOpacity;
+      if ( alpha < 0.002 ) discard;
+
+      // Catch warm amber streetlamp glow across lower/inner vapor lobes
+      float warmMix = clamp( ( 1.0 - vUv.y * 0.65 ) * uAmberScatter, 0.0, 1.0 );
+      vec3 vaporCol = mix( uCoolColor, uWarmColor, warmMix );
+      gl_FragColor = vec4( vaporCol, alpha );
+    }
+  `;
+
+  for (let i = 0; i < STEAM_WISP_COUNT; i++) {
+    const vent = steamVentCoords[i < 9 ? 0 : 1];
+    const uniforms = {
+      uOpacity: { value: 0.14 },
+      uRoll: { value: steamRand() * Math.PI * 2 },
+      uSeed: { value: 1.5 + i * 2.17 },
+      uWarmColor: { value: sharedSteamWarmColor },
+      uCoolColor: { value: sharedSteamCoolColor },
+      uAmberScatter: { value: 0.76 }
+    };
+    const wispMat = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: steamVertexShader,
+      fragmentShader: steamFragmentShader,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending
+    });
+    const wispMesh = new THREE.Mesh(steamWispGeo, wispMat);
+    wispMesh.frustumCulled = false;
+    wispMesh.castShadow = false;
+    wispMesh.receiveShadow = false;
+    wispMesh.renderOrder = 5;
+    wispMesh.layers.set(LAYER_NO_REFLECT);
+    steamWispsGroup.add(wispMesh);
+
+    steamWisps.push({
+      mesh: wispMesh,
+      uniforms,
+      ventX: vent[0],
+      ventZ: vent[1],
+      offsetX: (steamRand() - 0.5) * 0.44,
+      offsetZ: (steamRand() - 0.5) * 0.32,
+      phase: (i % 9) / 9 + steamRand() * 0.08,
+      riseSpeed: 0.18 + steamRand() * 0.09,
+      maxHeight: 2.35 + steamRand() * 0.85,
+      driftAngle: -0.55 + (steamRand() - 0.5) * 0.75,
+      spinSpeed: (steamRand() < 0.5 ? -1 : 1) * (0.18 + steamRand() * 0.22),
+      baseScale: 0.44 + steamRand() * 0.22
+    });
+  }
+  group.add(steamWispsGroup);
 
   // ==========================================================================
   // 5. 3-LAYER REAL RAIN PHYSICS (420 STREAKS + 64 BALLISTIC SPLASHES + 32 RIPPLES + 28 GLASS STREAKS)
@@ -5114,6 +6848,7 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   let currentMood: LightingMood = 'midnight';
   let rainVisible = true;
   let rippleIntensity = 0.82;
+  let steamBaseOpacity = 0.22;
 
   const setMood = (mood: LightingMood) => {
     currentMood = mood;
@@ -5131,8 +6866,8 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       }
     }
 
-    const refUniforms = (roadReflector.material as THREE.ShaderMaterial).uniforms;
-    const refColor = refUniforms?.['color']?.value;
+    const refColor = roadReflectorUniforms?.['color']?.value;
+    const refRipple = roadReflectorUniforms?.['uRippleStrength'] as { value: number } | undefined;
 
     if (mood === 'midnight') {
       rainVisible = true;
@@ -5144,6 +6879,12 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       splashMat.opacity = 0.75;
       glassStreakMat.opacity = 0.34;
       rippleIntensity = 0.85;
+      if (refRipple) refRipple.value = 0.92;
+
+      steamBaseOpacity = 0.22;
+      sharedSteamWarmColor.setHex(0xffd292);
+      sharedSteamCoolColor.setHex(0xb2c6e4);
+      for (const sw of steamWisps) sw.uniforms.uAmberScatter.value = 0.82;
 
       wetAsphaltMat.alphaMap = alphaMapWet;
       wetAsphaltMat.roughness = 0.78;
@@ -5170,6 +6911,12 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       splashMat.opacity = 0.54;
       glassStreakMat.opacity = 0.22;
       rippleIntensity = 0.56;
+      if (refRipple) refRipple.value = 0.58;
+
+      steamBaseOpacity = 0.19;
+      sharedSteamWarmColor.setHex(0xffbe76);
+      sharedSteamCoolColor.setHex(0xc8bfd8);
+      for (const sw of steamWisps) sw.uniforms.uAmberScatter.value = 0.76;
 
       wetAsphaltMat.alphaMap = alphaMapWet;
       wetAsphaltMat.roughness = 0.8;
@@ -5187,13 +6934,19 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
       sedanVehicle.headlightGlowMat.opacity = 0.16;
       suvVehicle.headlightGlowMat.opacity = 0.16;
     } else {
-      // Crisp post-rain morning sunlight: rain & glass streaks vanish, puddles dry gently!
+      // Crisp post-rain morning sunlight: rain & puddle ripples stop cleanly, gentle cool steam wisps remain!
       rainVisible = false;
       rainMesh.visible = false;
       splashMesh.visible = false;
       rippleMesh.visible = false;
       glassStreakMesh.visible = false;
       rippleIntensity = 0;
+      if (refRipple) refRipple.value = 0.0;
+
+      steamBaseOpacity = 0.14;
+      sharedSteamWarmColor.setHex(0xf8efe2);
+      sharedSteamCoolColor.setHex(0xe2eaf5);
+      for (const sw of steamWisps) sw.uniforms.uAmberScatter.value = 0.28;
 
       wetAsphaltMat.alphaMap = alphaMapMorning;
       wetAsphaltMat.roughness = 0.86;
@@ -5302,6 +7055,35 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
 
   const update = (dt: number, elapsed: number) => {
     const safeDt = Math.min(dt, 0.06);
+
+    // 0. Wet-Street Planar Reflector Water Ripple Time Uniform + 18 Rising Urban Steam Wisps
+    const refTime = roadReflectorUniforms?.['uTime'] as { value: number } | undefined;
+    if (refTime) {
+      refTime.value = elapsed;
+    }
+
+    for (let i = 0; i < STEAM_WISP_COUNT; i++) {
+      const sw = steamWisps[i];
+      const p = (sw.phase + elapsed * sw.riseSpeed) % 1.0;
+      const easedRise = p * (1.15 - 0.15 * p);
+      const wy = ROAD_MARKING_Y + 0.10 + easedRise * sw.maxHeight;
+      const windDrift = p * p * 0.68;
+      const curlX = Math.sin(elapsed * 1.15 + i * 1.7) * 0.14 * p;
+      const curlZ = Math.cos(elapsed * 0.95 + i * 2.1) * 0.12 * p;
+
+      sw.mesh.position.set(
+        sw.ventX + sw.offsetX + Math.cos(sw.driftAngle) * windDrift + curlX,
+        wy,
+        sw.ventZ + sw.offsetZ + Math.sin(sw.driftAngle) * windDrift + curlZ
+      );
+      const billow = sw.baseScale * (0.62 + p * 1.95);
+      sw.mesh.scale.set(billow, billow * (0.92 + p * 0.34), 1);
+
+      const fadeIn = THREE.MathUtils.smoothstep(p, 0.0, 0.18);
+      const fadeOut = 1.0 - THREE.MathUtils.smoothstep(p, 0.36, 1.0);
+      sw.uniforms.uOpacity.value = fadeIn * fadeOut * steamBaseOpacity;
+      sw.uniforms.uRoll.value += sw.spinSpeed * safeDt;
+    }
 
     // 1. Animated Intersection Traffic Signal Cycle (Green 8s -> Amber 2s -> Red 7s = 17s loop)
     const cycleT = elapsed % 17.0;
@@ -5463,7 +7245,12 @@ export function buildMetropolisWorld(ctx: ExteriorWorldContext): ExteriorWorldHa
   };
 
   // Batch all static skyscraper, street, sidewalk & prop meshes by material (zero visual change!)
-  mergeStaticMeshes(group, [...spinningFans, sedanVehicle.root, suvVehicle.root]);
+  mergeStaticMeshes(group, [
+    ...spinningFans,
+    sedanVehicle.root,
+    suvVehicle.root,
+    steamWispsGroup
+  ]);
 
   // Initialize default midnight rainy reflections & first frame matrices
   setMood('midnight');

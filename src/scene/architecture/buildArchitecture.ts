@@ -1128,12 +1128,56 @@ export function buildArchitecture(ctx: SceneContext): { ceilingGroup: THREE.Grou
   // South Curtain Wall vertical mullions (door jambs strictly outside [-7.8, -5.2])
   const southMullionXs = [-7.835, -5.165, -2.6, 0.0, 2.6, 5.2, 7.5];
   const vMullionSouthGeo = createBeveledBox(0.068, ceilingY - 0.12, 0.145, 0.008, 0.005);
+  const vMullionSouthBrassGeo = createBeveledBox(0.014, ceilingY - 0.16, 0.012, 0.002, 0.002);
+  const spiderHubGeo = createBeveledBox(0.044, 0.044, 0.036, 0.006, 0.004);
+  const spiderArmGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.14, 8);
+  const spiderBoltGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.026, 12);
+  spiderBoltGeo.rotateX(Math.PI / 2);
+
+  const addCurtainSpiderNode = (nx: number, ny: number, nz: number, faceEast: boolean) => {
+    const hub = new THREE.Mesh(spiderHubGeo, materials.brushedTitanium);
+    hub.position.set(nx, ny, nz);
+    shellGroup.add(hub);
+
+    for (const s1 of [-1, 1]) {
+      for (const s2 of [-1, 1]) {
+        const arm = new THREE.Mesh(spiderArmGeo, materials.brushedTitanium);
+        if (!faceEast) {
+          arm.position.set(nx + s1 * 0.046, ny + s2 * 0.046, nz);
+          arm.rotation.z = -s1 * s2 * (Math.PI / 4);
+          const bolt = new THREE.Mesh(spiderBoltGeo, materials.chromePolished);
+          bolt.position.set(nx + s1 * 0.088, ny + s2 * 0.088, nz);
+          shellGroup.add(bolt);
+        } else {
+          arm.position.set(nx, ny + s2 * 0.046, nz + s1 * 0.046);
+          arm.rotation.x = s1 * s2 * (Math.PI / 4);
+          const bolt = new THREE.Mesh(spiderBoltGeo, materials.chromePolished);
+          bolt.rotation.y = Math.PI / 2;
+          bolt.position.set(nx, ny + s2 * 0.088, nz + s1 * 0.088);
+          shellGroup.add(bolt);
+        }
+        shellGroup.add(arm);
+      }
+    }
+  };
+
   for (const mx of southMullionXs) {
     const m = new THREE.Mesh(vMullionSouthGeo, materials.obsidianSteel);
     m.position.set(mx, (ceilingY - 0.12) / 2, interiorMaxZ);
     m.castShadow = true;
     m.receiveShadow = true;
     shellGroup.add(m);
+
+    // Hairline champagne-brass exterior architectural nose cap
+    const brassCap = new THREE.Mesh(vMullionSouthBrassGeo, materials.champagneBrass);
+    brassCap.position.set(mx, (ceilingY - 0.12) / 2, interiorMaxZ + 0.075);
+    shellGroup.add(brassCap);
+
+    // CNC point-fixed stainless spider fittings at transom & mid-span
+    addCurtainSpiderNode(mx, transomY, interiorMaxZ + 0.022, false);
+    if (mx < doorLeftX - 0.02 || mx > doorRightX + 0.02) {
+      addCurtainSpiderNode(mx, 1.62, interiorMaxZ + 0.022, false);
+    }
   }
 
   // Doorway header housing beam at y: 2.88 .. 3.04 (leaves exact clear opening y ∈ [0, 2.88])
@@ -1199,12 +1243,50 @@ export function buildArchitecture(ctx: SceneContext): { ceilingGroup: THREE.Grou
   // East Curtain Wall vertical mullions & glass panes
   const eastMullionZs = [-4.56, -2.12, 0.32, 2.76];
   const vMullionEastGeo = createBeveledBox(0.145, ceilingY - 0.12, 0.068, 0.008, 0.005);
+  const vMullionEastBrassGeo = createBeveledBox(0.012, ceilingY - 0.16, 0.014, 0.002, 0.002);
   for (const mz of eastMullionZs) {
     const m = new THREE.Mesh(vMullionEastGeo, materials.obsidianSteel);
     m.position.set(interiorMaxX, (ceilingY - 0.12) / 2, mz);
     m.castShadow = true;
     m.receiveShadow = true;
     shellGroup.add(m);
+
+    const brassCap = new THREE.Mesh(vMullionEastBrassGeo, materials.champagneBrass);
+    brassCap.position.set(interiorMaxX + 0.075, (ceilingY - 0.12) / 2, mz);
+    shellGroup.add(brassCap);
+
+    addCurtainSpiderNode(interiorMaxX + 0.022, transomY, mz, true);
+    addCurtainSpiderNode(interiorMaxX + 0.022, 1.62, mz, true);
+  }
+
+  // Exterior linear architectural slot-drain & warm floor-grazing channels outside South & East glass sills
+  const southDrainEastW = interiorMaxX - doorRightX - 0.2;
+  const southDrainChannel = new THREE.Mesh(
+    createBeveledBox(southDrainEastW, 0.012, 0.095, 0.004, 0.002),
+    materials.matteBlackMetal
+  );
+  southDrainChannel.position.set((doorRightX + interiorMaxX) / 2, 0.005, interiorMaxZ + 0.13);
+  shellGroup.add(southDrainChannel);
+
+  const southDrainGrateRailGeo = createBeveledBox(southDrainEastW - 0.06, 0.006, 0.014, 0.002, 0.001);
+  for (const dzOff of [-0.024, 0.0, 0.024]) {
+    const rail = new THREE.Mesh(southDrainGrateRailGeo, materials.brushedTitanium);
+    rail.position.set((doorRightX + interiorMaxX) / 2, 0.011, interiorMaxZ + 0.13 + dzOff);
+    shellGroup.add(rail);
+  }
+
+  const eastDrainChannel = new THREE.Mesh(
+    createBeveledBox(0.095, 0.012, interiorD - 0.3, 0.004, 0.002),
+    materials.matteBlackMetal
+  );
+  eastDrainChannel.position.set(interiorMaxX + 0.13, 0.005, interiorMidZ);
+  shellGroup.add(eastDrainChannel);
+
+  const eastDrainGrateRailGeo = createBeveledBox(0.014, 0.006, interiorD - 0.36, 0.002, 0.001);
+  for (const dxOff of [-0.024, 0.0, 0.024]) {
+    const rail = new THREE.Mesh(eastDrainGrateRailGeo, materials.brushedTitanium);
+    rail.position.set(interiorMaxX + 0.13 + dxOff, 0.011, interiorMidZ);
+    shellGroup.add(rail);
   }
 
   const eastBays: [number, number][] = [
@@ -1525,20 +1607,80 @@ export function buildArchitecture(ctx: SceneContext): { ceilingGroup: THREE.Grou
   ceilingSlab.position.set(ceilCX, ceilingY + 0.09, ceilCZ);
   ceilingGroup.add(ceilingSlab);
 
-  // Sculpted perimeter roof parapet fascia (clean architectural top when roof is closed)
-  const parapetH = 0.14;
-  const parapetT = 0.18;
+  // Sculpted perimeter roof parapet fascia + brushed champagne-brass architectural coping caps
+  const parapetH = 0.16;
+  const parapetT = 0.19;
   const parapetNS = createBeveledBox(ceilW, parapetH, parapetT, 0.012, 0.006);
   const parapetEW = createBeveledBox(parapetT, parapetH, ceilD - parapetT * 2, 0.012, 0.006);
+  const parapetCapNS = createBeveledBox(ceilW + 0.02, 0.018, parapetT + 0.024, 0.004, 0.003);
+  const parapetCapEW = createBeveledBox(parapetT + 0.024, 0.018, ceilD - parapetT * 2, 0.004, 0.003);
   for (const sz of [-1, 1]) {
     const p = new THREE.Mesh(parapetNS, materials.obsidianSteel);
-    p.position.set(ceilCX, ceilingY + 0.22, ceilCZ + sz * (ceilD / 2 - parapetT / 2));
+    p.position.set(ceilCX, ceilingY + 0.23, ceilCZ + sz * (ceilD / 2 - parapetT / 2));
     ceilingGroup.add(p);
+
+    const cap = new THREE.Mesh(parapetCapNS, materials.champagneBrass);
+    cap.position.set(ceilCX, ceilingY + 0.315, ceilCZ + sz * (ceilD / 2 - parapetT / 2));
+    ceilingGroup.add(cap);
   }
   for (const sx of [-1, 1]) {
     const p = new THREE.Mesh(parapetEW, materials.obsidianSteel);
-    p.position.set(ceilCX + sx * (ceilW / 2 - parapetT / 2), ceilingY + 0.22, ceilCZ);
+    p.position.set(ceilCX + sx * (ceilW / 2 - parapetT / 2), ceilingY + 0.23, ceilCZ);
     ceilingGroup.add(p);
+
+    const cap = new THREE.Mesh(parapetCapEW, materials.champagneBrass);
+    cap.position.set(ceilCX + sx * (ceilW / 2 - parapetT / 2), ceilingY + 0.315, ceilCZ);
+    ceilingGroup.add(cap);
+  }
+
+  // 3 Architectural Rooftop Glass Skylight Monitors + NW Louvered Mechanical Enclosure (visible when roof closed)
+  const skyRoofY = ceilingY + 0.18;
+  const skyMonitorW = 3.8;
+  const skyMonitorD = 2.1;
+  const skyCurbGeo = createBeveledBox(skyMonitorW, 0.14, skyMonitorD, 0.02, 0.008);
+  const skyGlassGeo = new THREE.BoxGeometry(skyMonitorW - 0.2, 0.022, skyMonitorD - 0.2);
+  const skyMullionGeo = createBeveledBox(0.036, 0.045, skyMonitorD - 0.12, 0.004, 0.003);
+  const skyGlowStripGeo = createBeveledBox(skyMonitorW - 0.36, 0.014, 0.042, 0.003, 0.002);
+
+  for (const skX of [-5.4, 0.0, 5.4]) {
+    const curb = new THREE.Mesh(skyCurbGeo, materials.obsidianSteel);
+    curb.position.set(skX, skyRoofY + 0.07, -0.95);
+    ceilingGroup.add(curb);
+
+    const glass = new THREE.Mesh(skyGlassGeo, materials.smokedGlass);
+    glass.position.set(skX, skyRoofY + 0.142, -0.95);
+    ceilingGroup.add(glass);
+
+    for (const mxOff of [-1.2, 0.0, 1.2]) {
+      const bar = new THREE.Mesh(skyMullionGeo, materials.obsidianSteel);
+      bar.position.set(skX + mxOff, skyRoofY + 0.15, -0.95);
+      ceilingGroup.add(bar);
+    }
+
+    for (const gzOff of [-0.82, 0.82]) {
+      const glow = new THREE.Mesh(skyGlowStripGeo, materials.ledWarm);
+      glow.position.set(skX, skyRoofY + 0.115, -0.95 + gzOff);
+      ceilingGroup.add(glow);
+    }
+  }
+
+  // Sleek low-profile NW rooftop acoustic louver mechanical pod
+  const roofPodX = -7.3;
+  const roofPodZ = -4.85;
+  const roofPodCore = new THREE.Mesh(
+    createBeveledBox(3.2, 0.38, 1.65, 0.024, 0.01),
+    materials.matteBlackMetal
+  );
+  roofPodCore.position.set(roofPodX, skyRoofY + 0.19, roofPodZ);
+  ceilingGroup.add(roofPodCore);
+
+  const roofLouverNSGeo = createBeveledBox(3.26, 0.028, 0.04, 0.003, 0.002);
+  for (let ly = 0.07; ly <= 0.33; ly += 0.085) {
+    for (const sz of [-1, 1]) {
+      const blade = new THREE.Mesh(roofLouverNSGeo, materials.obsidianSteel);
+      blade.position.set(roofPodX, skyRoofY + ly, roofPodZ + sz * 0.82);
+      ceilingGroup.add(blade);
+    }
   }
 
   // Suspended Smoked Walnut Acoustic Ceiling Baffles (InstancedMesh in 3 architectural bays)
